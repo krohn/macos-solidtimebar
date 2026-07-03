@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""
+Solidtime Menubar - zeigt die heutige Arbeitszeit aus Solidtime in der macOS Menubar.
+
+Setup:
+    python3 -m pip install rumps requests python-dotenv
+    # .env neben das Skript legen (siehe .env.example)
+    python3 solidtime_menubar.py
+
+.env:
+    SOLIDTIME_URL=https://time.example.com
+    SOLIDTIME_TOKEN=dein-api-token      # Profile Settings -> API Tokens
+    SOLIDTIME_ORG_ID=                   # optional, wird sonst automatisch ermittelt
+
+Echte Umgebungsvariablen haben Vorrang vor der .env.
+"""
+
+import os
+import datetime as dt
+from pathlib import Path
+
+import requests
+import rumps
+from dotenv import load_dotenv
+
+# .env neben dem Skript (Vorrang: echte env-Variablen)
+load_dotenv(Path(__file__).resolve().parent / ".env")
+
+REFRESH_SECONDS = 60
+TIMEOUT = 10
+
+
+def load_config():
+    url = os.environ.get("SOLIDTIME_URL", "").rstrip("/")
+    token = os.environ.get("SOLIDTIME_TOKEN", "")
+    org_id = os.environ.get("SOLIDTIME_ORG_ID", "")
+    return url, token, org_id
+
+
+def fmt_duration(seconds):
+    seconds = int(max(seconds, 0))
+    h, rem = divmod(seconds, 3600)
+    m, _ = divmod(rem, 60)
+    return f"{h}:{m:02d}"
+
+
+class SolidtimeApp(rumps.App):
+    def __init__(self):
+        super().__init__("⏱ --:--", quit_button=None)
+        self.url, self.token, self.org_id = load_config()
+
+        self.item_today = rumps.MenuItem("Heute: --:--")
+        self.item_running = rumps.MenuItem("Kein laufender Timer")
+        self.menu = [
+            self.item_today,
+            self.item_running,
+            None,
+            rumps.MenuItem("Jetzt aktualisieren", callback=self.manual_refresh),
+            None,
+            rumps.MenuItem("Beenden", callback=rumps.quit_application),
+        ]
+
+        self.session = requests.Session()
+        if self.token:
+            self.session.headers.update({
+                "Authorization": f"Bearer {self.token}",
+                "Accept": "application/json",
+            })
+
+        self.refresh(None)
+        rumps.Timer(self.refresh, REFRESH_SECONDS).start()
+
+    # --- API ---
+    def resolve_org(self):
+        if self.org_id:
+            return self.org_id
+        r = self.session.get(f"{self.url}/api/v1/users/me/memberships", timeout=TIMEOUT)
+        r.raise_for_status()
+        data = r.json().get("data", [])
+        if not data:
+            raise RuntimeError("Keine Organisation gefunden")
+        m = data[0]
+        self.org_id = m.get("organization", {}).get("id") or m.get("organization_id")
+        return self.org_id
+
+    def fetch_today(self):
+        org = self.resolve_org()
+        tz = dt.datetime.now().astimezone().tzinfo
+        start = dt.datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        end = start + dt.timedelta(days=1)
+        params = {
+            "start": start.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "end": end.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        r = self.session.get(
+            f"{self.url}/api/v1/organizations/{org}/time-entries",
+            params=params, timeout=TIMEOUT,
+        )
+        r.raise_for_status()
+        entries = r.json().get("data", [])
+
+        total = 0
+        running_desc = None
+        now = dt.datetime.now(dt.timezone.utc)
+        for e in entries:
+            if e.get("duration") is not None and e.get("end"):
+                total += int(e["duration"])
+            else:
+                # laufender Timer
+                s = e.get("start")
+                if s:
+                    s_dt = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+                    total += (now - s_dt).total_seconds()
+                running_desc = e.get("description") or "(ohne Beschreibung)"
+        return total, running_desc
+
+    # --- UI ---
+    def refresh(self, _):
+        if not self.url or not self.token:
+            self.title = "⏱ setup"
+            self.item_today.title = "URL/Token fehlen"
+            return
+        try:
+            total, running = self.fetch_today()
+            self.title = f"{'●' if running else '⏱'} {fmt_duration(total)}"
+            self.item_today.title = f"Heute: {fmt_duration(total)}"
+            if running:
+                self.item_running.title = f"Läuft: {running}"
+            else:
+                self.item_running.title = "Kein laufender Timer"
+        except Exception as ex:
+            self.title = "⏱ !"
+            self.item_today.title = f"Fehler: {ex}"
+
+    def manual_refresh(self, _):
+        self.refresh(None)
+
+
+if __name__ == "__main__":
+    SolidtimeApp().run()
