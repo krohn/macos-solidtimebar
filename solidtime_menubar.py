@@ -8,8 +8,10 @@ Setup:
 """
 
 import os
-import tempfile
 import datetime as dt
+import io
+from AppKit import NSImage, NSMakeSize
+from Foundation import NSData
 from pathlib import Path
 
 import requests
@@ -29,8 +31,6 @@ THRESHOLD_YELLOW = int(7.5 * 3600)  # < 7:30 -> gelb, sonst rot
 COLOR_GREEN = (76, 217, 100, 255)
 COLOR_YELLOW = (255, 204, 0, 255)
 COLOR_RED = (255, 69, 58, 255)
-
-BADGE_PATH = os.path.join(tempfile.gettempdir(), "solidtime_badge.png")
 
 
 def load_config():
@@ -70,7 +70,6 @@ def load_font(size):
 
 
 def render_badge(text, color):
-    # Retina: doppelte Auflösung, rumps skaliert runter
     scale = 2
     font_size = 13 * scale
     pad_x = 7 * scale
@@ -78,10 +77,10 @@ def render_badge(text, color):
     radius = 5 * scale
 
     font = load_font(font_size)
-    dummy = Image.new("RGBA", (1, 1))
-    bbox = ImageDraw.Draw(dummy).textbbox((0, 0), text, font=font)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
+
+    tw = int(round(font.getlength(text)))
+    ascent, descent = font.getmetrics()
+    th = ascent + descent
 
     w = tw + 2 * pad_x
     h = th + 2 * pad_y
@@ -89,10 +88,9 @@ def render_badge(text, color):
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=(0, 0, 0, 255))
-    draw.text((pad_x - bbox[0], pad_y - bbox[1]), text, fill=color, font=font)
+    draw.text((pad_x, pad_y), text, fill=color, font=font)
 
-    img.save(BADGE_PATH)
-    return BADGE_PATH
+    return img, w, h, scale
 
 
 class SolidtimeApp(rumps.App):
@@ -119,15 +117,36 @@ class SolidtimeApp(rumps.App):
                 "Accept": "application/json",
             })
 
-        self.set_badge("--:--", COLOR_GREEN, running=False)
-        self.refresh(None)
-        rumps.Timer(self.refresh, REFRESH_SECONDS).start()
+        self.timer = rumps.Timer(self.refresh, REFRESH_SECONDS)
+        self.timer.start()  # feuert kurz nach run() das erste Mal
+
+    def dim(self, color, factor=0.45):
+        r, g, b, a = color
+        return (int(r * factor), int(g * factor), int(b * factor), a)
+
 
     def set_badge(self, time_text, color, running):
-        prefix = "● " if running else ""
-        path = render_badge(f"{prefix}{time_text}", color)
+        if running:
+            prefix = "● "
+        else:
+            prefix = "II "
+            color = self.dim(color)
+
+        pil_img, w_px, h_px, scale = render_badge(f"{prefix}{time_text}", color)
+
+        buf = io.BytesIO()
+        pil_img.save(buf, format="PNG")
+        raw = buf.getvalue()
+        data = NSData.dataWithBytes_length_(raw, len(raw))
+        nsimg = NSImage.alloc().initWithData_(data)
+        nsimg.setSize_(NSMakeSize(w_px / scale, h_px / scale))
+
         self.title = ""
-        self.icon = path
+        if getattr(self, "_nsapp", None) is None:
+             return
+        button = self._nsapp.nsstatusitem.button()
+        button.setImage_(nsimg)
+
 
     # --- API ---
     def resolve_org(self):
