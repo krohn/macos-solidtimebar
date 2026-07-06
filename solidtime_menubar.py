@@ -160,18 +160,27 @@ class SolidtimeApp(rumps.App):
         r, g, b, a = color
         return (int(r * factor), int(g * factor), int(b * factor), a)
 
-    def notify_status(self, status, total_seconds):
-        label = STATUS_LABELS[status]
-        time_str = fmt_duration(total_seconds)
-        title = f"Solidtime: {label}"
-        msg = f"Arbeitszeit heute: {time_str}"
+    def notify(self, title, msg):
+        # Anführungszeichen/Backslashes escapen, sonst bricht der AppleScript-String
+        def esc(s):
+            return str(s).replace("\\", "\\\\").replace('"', '\\"')
+
         try:
             subprocess.run(
-                ["osascript", "-e", f'display notification "{msg}" with title "{title}"'],
+                [
+                    "osascript",
+                    "-e",
+                    f'display notification "{esc(msg)}" with title "{esc(title)}"',
+                ],
                 check=False,
             )
         except Exception:
             pass
+
+    def notify_status(self, status, total_seconds):
+        label = STATUS_LABELS[status]
+        time_str = fmt_duration(total_seconds)
+        self.notify(f"Solidtime: {label}", f"Arbeitszeit heute: {time_str}")
 
     def set_badge(self, time_text, color, running):
         if running:
@@ -199,6 +208,39 @@ class SolidtimeApp(rumps.App):
     @staticmethod
     def now_iso():
         return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    @staticmethod
+    def project_is_archived(project):
+        # Solidtime kann is_archived (bool) oder archived_at (Timestamp/None) liefern
+        val = project.get("is_archived")
+        if val is not None:
+            return bool(val)
+        return project.get("archived_at") is not None
+
+    @staticmethod
+    def project_is_billable(project):
+        val = project.get("is_billable")
+        if val is None:
+            val = project.get("billable")
+        return bool(val)
+
+    def get_all(self, url, params=None):
+        """GET über alle Seiten der Laravel-Pagination hinweg (meta.last_page)."""
+        params = dict(params or {})
+        results = []
+        page = 1
+        while True:
+            params["page"] = page
+            r = self.session.get(url, params=params, timeout=TIMEOUT)
+            r.raise_for_status()
+            body = r.json()
+            results.extend(body.get("data", []))
+            meta = body.get("meta") or {}
+            last_page = meta.get("last_page")
+            if not last_page or page >= last_page:
+                break
+            page += 1
+        return results
 
     def resolve_membership(self):
         """Ermittelt org_id und member_id (Membership-ID) und cached beide."""
@@ -236,13 +278,10 @@ class SolidtimeApp(rumps.App):
             "start": start.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "end": end.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
-        r = self.session.get(
+        entries = self.get_all(
             f"{self.url}/api/v1/organizations/{org}/time-entries",
             params=params,
-            timeout=TIMEOUT,
         )
-        r.raise_for_status()
-        entries = r.json().get("data", [])
 
         total = 0
         running_desc = None
@@ -263,16 +302,12 @@ class SolidtimeApp(rumps.App):
     # --- Projekte / Tracking ---
     def fetch_projects(self):
         org = self.resolve_org()
-        r = self.session.get(
-            f"{self.url}/api/v1/organizations/{org}/projects",
-            timeout=TIMEOUT,
-        )
-        r.raise_for_status()
-        projects = r.json().get("data", [])
+        projects = self.get_all(f"{self.url}/api/v1/organizations/{org}/projects")
         matched = [
             p
             for p in projects
-            if not p.get("is_archived") and str(p.get("name", "")).startswith(PROJECT_PREFIXES)
+            if not self.project_is_archived(p)
+            and str(p.get("name", "")).startswith(PROJECT_PREFIXES)
         ]
         matched.sort(key=lambda p: str(p.get("name", "")))
         return matched
@@ -294,7 +329,14 @@ class SolidtimeApp(rumps.App):
 
         anchor = self.projects_anchor
         for p in projects:
-            title = str(p.get("name", ""))
+            # eindeutigen Menü-Titel erzeugen; rumps nutzt den Titel als Key,
+            # gleichnamige Projekte würden sich sonst gegenseitig überschreiben
+            base = str(p.get("name", "")) or "(ohne Namen)"
+            title = base
+            n = 2
+            while title in self.project_items or title == self.projects_anchor:
+                title = f"{base} ({n})"
+                n += 1
             item = rumps.MenuItem(title, callback=self.on_project_click)
             self.projects_by_title[title] = p
             self.project_items[title] = item
@@ -308,7 +350,7 @@ class SolidtimeApp(rumps.App):
             "member_id": member_id,
             "start": self.now_iso(),
             "end": None,
-            "billable": bool(project.get("is_billable")),
+            "billable": self.project_is_billable(project),
             "project_id": project.get("id"),
             "task_id": None,
             "description": str(project.get("name", "")),
@@ -345,16 +387,21 @@ class SolidtimeApp(rumps.App):
         if project is None:
             return
         try:
-            active = self.active_entry
+            # frischen Serverstand holen, statt dem bis zu REFRESH_SECONDS alten
+            # Cache zu vertrauen (Timer könnte extern gestoppt/gewechselt sein)
+            _, _, active = self.fetch_today()
             active_running = bool(active) and active.get("end") is None
             same_project = active_running and active.get("project_id") == project.get("id")
-            # laufenden Timer immer stoppen (egal welches Projekt)
+            # Laufenden Timer immer zuerst stoppen (Solidtime erlaubt nur einen
+            # offenen Timer); scheitert danach start_entry, bleibt kein Timer
+            # laufen – der refresh im finally zeigt den echten Zustand an.
             if active_running:
                 self.stop_entry(active)
             # war ein anderes Projekt (oder keins) aktiv, das geklickte starten
             if not same_project:
                 self.start_entry(project)
         except Exception as ex:
+            self.notify("Solidtime", f"Aktion fehlgeschlagen: {ex}")
             self.item_running.title = f"Aktion fehlgeschlagen: {ex}"
         finally:
             self.refresh(None)
