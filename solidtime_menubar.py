@@ -10,6 +10,7 @@ Setup:
 import os
 import datetime as dt
 import io
+import subprocess
 from AppKit import NSImage, NSMakeSize
 from Foundation import NSData
 from pathlib import Path
@@ -32,6 +33,18 @@ COLOR_GREEN = (76, 217, 100, 255)
 COLOR_YELLOW = (255, 204, 0, 255)
 COLOR_RED = (255, 69, 58, 255)
 
+STATUS_LABELS = {
+    "green": "Grün",
+    "yellow": "Gelb",
+    "red": "Rot",
+}
+
+def pick_status(total_seconds):
+    if total_seconds < THRESHOLD_GREEN:
+        return "green"
+    if total_seconds < THRESHOLD_YELLOW:
+        return "yellow"
+    return "red"
 
 def load_config():
     url = os.environ.get("SOLIDTIME_URL", "").rstrip("/")
@@ -96,6 +109,7 @@ def render_badge(text, color):
 class SolidtimeApp(rumps.App):
     def __init__(self):
         super().__init__("", quit_button=None)
+        self.last_status = None
         self.template = False  # wichtig: sonst würde macOS Farben ignorieren
         self.url, self.token, self.org_id = load_config()
 
@@ -120,9 +134,25 @@ class SolidtimeApp(rumps.App):
         self.timer = rumps.Timer(self.refresh, REFRESH_SECONDS)
         self.timer.start()  # feuert kurz nach run() das erste Mal
 
+
     def dim(self, color, factor=0.45):
         r, g, b, a = color
         return (int(r * factor), int(g * factor), int(b * factor), a)
+
+
+    def notify_status(self, status, total_seconds):
+        label = STATUS_LABELS[status]
+        time_str = fmt_duration(total_seconds)
+        title = f"Solidtime: {label}"
+        msg = f"Arbeitszeit heute: {time_str}"
+        try:
+            subprocess.run(
+                ["osascript", "-e",
+                 f'display notification "{msg}" with title "{title}"'],
+                check=False,
+            )
+        except Exception:
+            pass
 
 
     def set_badge(self, time_text, color, running):
@@ -200,6 +230,10 @@ class SolidtimeApp(rumps.App):
         try:
             total, running = self.fetch_today()
             color = pick_color(total)
+            status = pick_status(total)
+            if self.last_status is not None and status != self.last_status:
+                self.notify_status(status, total)
+            self.last_status = status
             self.set_badge(fmt_duration(total), color, running=bool(running))
             self.item_today.title = f"Heute: {fmt_duration(total)}"
             self.item_running.title = f"Läuft: {running}" if running else "Kein laufender Timer"
