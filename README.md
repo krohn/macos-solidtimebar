@@ -13,6 +13,7 @@ Der gesamte Code steckt in einer einzigen Datei: [`solidtime_menubar.py`](solidt
   - 🔴 **Rot** – ab 7:30 h
 - Badge-Präfix zeigt den Timer-Status: `●` bei laufendem Timer, `II` (gedimmt) wenn keiner läuft
 - Menü mit heutiger Gesamtzeit, laufendem Timer, manuellem Aktualisieren und Beenden
+- **Schnell-Tracking direkt aus dem Menü:** Projekte, deren Name mit `Office` oder `Remote` beginnt, erscheinen als Menüpunkte. Ein Klick startet das Tracking, ein erneuter Klick stoppt es; ein Klick auf ein anderes Projekt stoppt das laufende und startet das neue. Das aktive Projekt ist mit einem Häkchen markiert.
 - macOS-Notification beim Statuswechsel (grün → gelb → rot)
 - Aktualisiert automatisch alle 60 Sekunden
 
@@ -65,6 +66,7 @@ Einige Werte sind fest oben in `solidtime_menubar.py` hinterlegt (nicht per `.en
 
 - `REFRESH_SECONDS = 60` – Aktualisierungsintervall
 - `THRESHOLD_GREEN` / `THRESHOLD_YELLOW` – Farbschwellen (6:30 h bzw. 7:30 h)
+- `PROJECT_PREFIXES = ("Office", "Remote")` – Namenspräfixe der Projekte, die als Schnell-Tracking-Menüpunkte erscheinen
 
 ## Entwicklung
 
