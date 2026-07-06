@@ -1,0 +1,4 @@
+pyobjc-framework-Cocoa
+requests
+Pillow
+python-dotenv
