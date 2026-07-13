@@ -25,9 +25,8 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 REFRESH_SECONDS = 60
 TIMEOUT = 10
 
-# Projekte, deren Name mit einem dieser Präfixe beginnt, landen als
-# Schnell-Tracking-Einträge im Menü.
-PROJECT_PREFIXES = ("Office", "Remote")
+# Label für Projekte ohne zugeordneten Kunden (eigene Gruppe im Menü)
+NO_CLIENT_LABEL = "Ohne Kunde"
 
 # Farbschwellen in Sekunden
 THRESHOLD_GREEN = int(6.5 * 3600)  # < 6:30 -> grün
@@ -125,6 +124,10 @@ class SolidtimeApp(rumps.App):
         # Projekt-Menüpunkte: Titel -> Projekt-Dict, Titel -> MenuItem
         self.projects_by_title = {}
         self.project_items = {}
+        # Kunden-Überschriften: Titel -> MenuItem (deaktiviert, nur zur Gruppierung)
+        self.client_headers = {}
+        # bereits vergebene Menü-Titel (Keys müssen bei rumps eindeutig sein)
+        self._used_titles = set()
         self._projects_loaded = False
 
         self.item_today = rumps.MenuItem("Heute: --:--")
@@ -133,6 +136,7 @@ class SolidtimeApp(rumps.App):
         # der als Einfüge-Anker dient (rumps-Key = Titel beim Einfügen).
         self.item_projects_header = rumps.MenuItem("Projekt tracken:")
         self.projects_anchor = "Projekt tracken:"
+        self._used_titles.add(self.projects_anchor)
         self.menu = [
             self.item_today,
             self.item_running,
@@ -300,20 +304,45 @@ class SolidtimeApp(rumps.App):
         return total, running_desc, running_entry
 
     # --- Projekte / Tracking ---
-    def fetch_projects(self):
+    def fetch_clients(self):
+        """Kunden-ID -> Kundenname (für Gruppierung/Sortierung der Projekte)."""
         org = self.resolve_org()
+        clients = self.get_all(f"{self.url}/api/v1/organizations/{org}/clients")
+        return {c.get("id"): str(c.get("name", "")) for c in clients}
+
+    def fetch_projects(self):
+        """Alle aktiven Projekte, sortiert nach Kunde, dann alphabetisch."""
+        org = self.resolve_org()
+        clients = self.fetch_clients()
         projects = self.get_all(f"{self.url}/api/v1/organizations/{org}/projects")
-        matched = [
-            p
-            for p in projects
-            if not self.project_is_archived(p)
-            and str(p.get("name", "")).startswith(PROJECT_PREFIXES)
-        ]
-        matched.sort(key=lambda p: str(p.get("name", "")))
-        return matched
+        active = [p for p in projects if not self.project_is_archived(p)]
+        for p in active:
+            p["_client_name"] = clients.get(p.get("client_id"), "")
+        active.sort(
+            key=lambda p: (
+                # Projekte ohne Kunde ans Ende
+                0 if p["_client_name"] else 1,
+                p["_client_name"].casefold(),
+                str(p.get("name", "")).casefold(),
+            )
+        )
+        return active
+
+    def _unique_title(self, base):
+        """Eindeutigen Menü-Titel bauen; rumps nutzt den Titel als Key, sonst
+        würden sich gleichnamige Einträge gegenseitig überschreiben."""
+        base = base or "(ohne Namen)"
+        title = base
+        n = 2
+        while title in self._used_titles:
+            title = f"{base} ({n})"
+            n += 1
+        self._used_titles.add(title)
+        return title
 
     def ensure_projects_loaded(self):
-        """Lädt einmalig die passenden Projekte und baut die Menüpunkte auf."""
+        """Lädt einmalig alle aktiven Projekte und baut die Menüpunkte auf –
+        gruppiert nach Kunde (deaktivierte Überschrift), Projekte eingerückt."""
         if self._projects_loaded:
             return
         try:
@@ -323,20 +352,25 @@ class SolidtimeApp(rumps.App):
             return
 
         if not projects:
-            self.item_projects_header.title = "Keine Office/Remote-Projekte"
+            self.item_projects_header.title = "Keine aktiven Projekte"
             self._projects_loaded = True
             return
 
         anchor = self.projects_anchor
+        current_client = None
         for p in projects:
-            # eindeutigen Menü-Titel erzeugen; rumps nutzt den Titel als Key,
-            # gleichnamige Projekte würden sich sonst gegenseitig überschreiben
+            client_name = p.get("_client_name", "") or NO_CLIENT_LABEL
+            if client_name != current_client:
+                current_client = client_name
+                # Kunden-Überschrift ohne Callback -> von rumps deaktiviert
+                htitle = self._unique_title(client_name)
+                header = rumps.MenuItem(htitle)
+                self.client_headers[htitle] = header
+                self.menu.insert_after(anchor, header)
+                anchor = htitle
+
             base = str(p.get("name", "")) or "(ohne Namen)"
-            title = base
-            n = 2
-            while title in self.project_items or title == self.projects_anchor:
-                title = f"{base} ({n})"
-                n += 1
+            title = self._unique_title(f"   {base}")
             item = rumps.MenuItem(title, callback=self.on_project_click)
             self.projects_by_title[title] = p
             self.project_items[title] = item
