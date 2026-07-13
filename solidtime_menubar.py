@@ -144,6 +144,7 @@ class SolidtimeApp(rumps.App):
         self._reminder_active = False
 
         self.item_today = rumps.MenuItem("Heute: --:--")
+        self.item_week = rumps.MenuItem("Diese Woche: --:--")
         self.item_running = rumps.MenuItem("Kein laufender Timer")
         # deaktivierter Header; sein Titel ist zugleich der stabile Menü-Key,
         # der als Einfüge-Anker dient (rumps-Key = Titel beim Einfügen).
@@ -152,6 +153,7 @@ class SolidtimeApp(rumps.App):
         self._used_titles.add(self.projects_anchor)
         self.menu = [
             self.item_today,
+            self.item_week,
             self.item_running,
             None,
             self.item_projects_header,
@@ -286,35 +288,70 @@ class SolidtimeApp(rumps.App):
         org, _ = self.resolve_membership()
         return org
 
-    def fetch_today(self):
+    @staticmethod
+    def _entry_duration(entry, now):
+        """Dauer eines Eintrags in Sekunden – abgeschlossen aus ``duration``,
+        laufend aus ``start`` bis ``now``."""
+        if entry.get("duration") is not None and entry.get("end"):
+            return int(entry["duration"])
+        s = entry.get("start")
+        if s:
+            s_dt = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+            return (now - s_dt).total_seconds()
+        return 0
+
+    @staticmethod
+    def _entry_key(entry):
+        """Gruppierungs-Schlüssel für „aktueller Task“: task_id, sonst project_id."""
+        return entry.get("task_id") or entry.get("project_id")
+
+    def _fetch_entries(self, start, end):
         org = self.resolve_org()
-        tz = dt.datetime.now().astimezone().tzinfo
-        start = dt.datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-        end = start + dt.timedelta(days=1)
         params = {
             "start": start.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "end": end.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
-        entries = self.get_all(
+        return self.get_all(
             f"{self.url}/api/v1/organizations/{org}/time-entries",
             params=params,
         )
+
+    def fetch_today(self):
+        tz = dt.datetime.now().astimezone().tzinfo
+        start = dt.datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        end = start + dt.timedelta(days=1)
+        entries = self._fetch_entries(start, end)
 
         total = 0
         running_desc = None
         running_entry = None
         now = dt.datetime.now(dt.timezone.utc)
+        # kumulierte Zeit je Task/Projekt, um daraus die des laufenden abzuleiten
+        by_key = {}
         for e in entries:
-            if e.get("duration") is not None and e.get("end"):
-                total += int(e["duration"])
-            else:
-                s = e.get("start")
-                if s:
-                    s_dt = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
-                    total += (now - s_dt).total_seconds()
+            dur = self._entry_duration(e, now)
+            total += dur
+            key = self._entry_key(e)
+            by_key[key] = by_key.get(key, 0) + dur
+            if e.get("duration") is None or not e.get("end"):
                 running_desc = e.get("description") or "(ohne Beschreibung)"
                 running_entry = e
-        return total, running_desc, running_entry
+        current_task = None
+        if running_entry is not None:
+            current_task = by_key.get(self._entry_key(running_entry), 0)
+        return total, running_desc, running_entry, current_task
+
+    def fetch_week_total(self):
+        """Gesamtarbeitszeit der laufenden Woche (Montag 00:00 bis Sonntag 24:00)."""
+        tz = dt.datetime.now().astimezone().tzinfo
+        now_local = dt.datetime.now(tz)
+        start = (now_local - dt.timedelta(days=now_local.weekday())).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        end = start + dt.timedelta(days=7)
+        entries = self._fetch_entries(start, end)
+        now = dt.datetime.now(dt.timezone.utc)
+        return sum(self._entry_duration(e, now) for e in entries)
 
     # --- Projekte / Tracking ---
     def fetch_clients(self):
@@ -434,7 +471,7 @@ class SolidtimeApp(rumps.App):
         (gleiches) Projekt wird gestoppt (Toggle), ein anderes ausgetauscht."""
         # frischen Serverstand holen, statt dem bis zu REFRESH_SECONDS alten
         # Cache zu vertrauen (Timer könnte extern gestoppt/gewechselt sein)
-        _, _, active = self.fetch_today()
+        _, _, active, _ = self.fetch_today()
         active_running = bool(active) and active.get("end") is None
         same_project = active_running and active.get("project_id") == project.get("id")
         # Laufenden Timer immer zuerst stoppen (Solidtime erlaubt nur einen
@@ -565,15 +602,22 @@ class SolidtimeApp(rumps.App):
             return
         try:
             self.ensure_projects_loaded()
-            total, running, running_entry = self.fetch_today()
+            total, running, running_entry, current_task = self.fetch_today()
+            week_total = self.fetch_week_total()
             self.active_entry = running_entry
             color = pick_color(total)
             status = pick_status(total)
             if self.last_status is not None and status != self.last_status:
                 self.notify_status(status, total)
             self.last_status = status
-            self.set_badge(fmt_duration(total), color, running=bool(running))
+            # bei laufendem Timer: „Task heute / Tag gesamt“, sonst nur Tag gesamt
+            if running:
+                badge_text = f"{fmt_duration(current_task or 0)} / {fmt_duration(total)}"
+            else:
+                badge_text = fmt_duration(total)
+            self.set_badge(badge_text, color, running=bool(running))
             self.item_today.title = f"Heute: {fmt_duration(total)}"
+            self.item_week.title = f"Diese Woche: {fmt_duration(week_total)}"
             self.item_running.title = f"Läuft: {running}" if running else "Kein laufender Timer"
             self.update_project_states()
             self.maybe_remind(running_entry)
