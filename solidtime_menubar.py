@@ -3,7 +3,9 @@
 Solidtime Menubar - zeigt die heutige Arbeitszeit aus Solidtime in der macOS Menubar.
 
 Setup:
-    python3 -m pip install rumps requests python-dotenv pillow
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
     python3 solidtime_menubar.py
 """
 
@@ -49,6 +51,12 @@ STATUS_LABELS = {
     "red": "Rot",
 }
 
+STATUS_COLORS = {
+    "green": COLOR_GREEN,
+    "yellow": COLOR_YELLOW,
+    "red": COLOR_RED,
+}
+
 
 def pick_status(total_seconds):
     if total_seconds < THRESHOLD_GREEN:
@@ -70,14 +78,6 @@ def fmt_duration(seconds):
     h, rem = divmod(seconds, 3600)
     m, _ = divmod(rem, 60)
     return f"{h}:{m:02d}"
-
-
-def pick_color(total_seconds):
-    if total_seconds < THRESHOLD_GREEN:
-        return COLOR_GREEN
-    if total_seconds < THRESHOLD_YELLOW:
-        return COLOR_YELLOW
-    return COLOR_RED
 
 
 def load_font(size):
@@ -605,8 +605,8 @@ class SolidtimeApp(rumps.App):
             total, running, running_entry, current_task = self.fetch_today()
             week_total = self.fetch_week_total()
             self.active_entry = running_entry
-            color = pick_color(total)
             status = pick_status(total)
+            color = STATUS_COLORS[status]
             if self.last_status is not None and status != self.last_status:
                 self.notify_status(status, total)
             self.last_status = status
