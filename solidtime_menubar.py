@@ -11,8 +11,10 @@ import os
 import datetime as dt
 import io
 import subprocess
+import threading
 from AppKit import NSImage, NSMakeSize
 from Foundation import NSData
+from PyObjCTools import AppHelper
 from pathlib import Path
 
 import requests
@@ -27,6 +29,11 @@ TIMEOUT = 10
 
 # Label für Projekte ohne zugeordneten Kunden (eigene Gruppe im Menü)
 NO_CLIENT_LABEL = "Ohne Kunde"
+
+# Nachfrage-Popup: alle 15 Min Laufzeit desselben Timers erneut fragen,
+# ob das Projekt noch stimmt. Popup schließt sich nach 5 Sek von allein.
+REMINDER_SECONDS = 15 * 60
+REMINDER_TIMEOUT = 5
 
 # Farbschwellen in Sekunden
 THRESHOLD_GREEN = int(6.5 * 3600)  # < 6:30 -> grün
@@ -129,6 +136,12 @@ class SolidtimeApp(rumps.App):
         # bereits vergebene Menü-Titel (Keys müssen bei rumps eindeutig sein)
         self._used_titles = set()
         self._projects_loaded = False
+
+        # Nachfrage-Popup-Status: für welchen Timer und welches 15-Min-Intervall
+        # zuletzt gefragt wurde; _reminder_active verhindert Doppel-Popups.
+        self._reminder_entry_id = None
+        self._reminder_bucket = 0
+        self._reminder_active = False
 
         self.item_today = rumps.MenuItem("Heute: --:--")
         self.item_running = rumps.MenuItem("Kein laufender Timer")
@@ -416,29 +429,133 @@ class SolidtimeApp(rumps.App):
         )
         r.raise_for_status()
 
+    def switch_to_project(self, project):
+        """Wechselt den laufenden Timer auf ``project``. Ein bereits laufendes
+        (gleiches) Projekt wird gestoppt (Toggle), ein anderes ausgetauscht."""
+        # frischen Serverstand holen, statt dem bis zu REFRESH_SECONDS alten
+        # Cache zu vertrauen (Timer könnte extern gestoppt/gewechselt sein)
+        _, _, active = self.fetch_today()
+        active_running = bool(active) and active.get("end") is None
+        same_project = active_running and active.get("project_id") == project.get("id")
+        # Laufenden Timer immer zuerst stoppen (Solidtime erlaubt nur einen
+        # offenen Timer); scheitert danach start_entry, bleibt kein Timer laufen.
+        if active_running:
+            self.stop_entry(active)
+        # war ein anderes Projekt (oder keins) aktiv, das gewählte starten
+        if not same_project:
+            self.start_entry(project)
+
     def on_project_click(self, sender):
         project = self.projects_by_title.get(sender.title)
         if project is None:
             return
         try:
-            # frischen Serverstand holen, statt dem bis zu REFRESH_SECONDS alten
-            # Cache zu vertrauen (Timer könnte extern gestoppt/gewechselt sein)
-            _, _, active = self.fetch_today()
-            active_running = bool(active) and active.get("end") is None
-            same_project = active_running and active.get("project_id") == project.get("id")
-            # Laufenden Timer immer zuerst stoppen (Solidtime erlaubt nur einen
-            # offenen Timer); scheitert danach start_entry, bleibt kein Timer
-            # laufen – der refresh im finally zeigt den echten Zustand an.
-            if active_running:
-                self.stop_entry(active)
-            # war ein anderes Projekt (oder keins) aktiv, das geklickte starten
-            if not same_project:
-                self.start_entry(project)
+            self.switch_to_project(project)
         except Exception as ex:
             self.notify("Solidtime", f"Aktion fehlgeschlagen: {ex}")
             self.item_running.title = f"Aktion fehlgeschlagen: {ex}"
         finally:
+            # der refresh zeigt danach den echten Zustand an
             self.refresh(None)
+
+    # --- Nachfrage-Popup ---
+    @staticmethod
+    def _osa_escape(s):
+        return str(s).replace("\\", "\\\\").replace('"', '\\"')
+
+    @staticmethod
+    def _entry_elapsed_seconds(entry):
+        s = entry.get("start")
+        if not s:
+            return 0
+        s_dt = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return (dt.datetime.now(dt.timezone.utc) - s_dt).total_seconds()
+
+    def maybe_remind(self, running_entry):
+        """Alle REMINDER_SECONDS Laufzeit desselben Timers einmal nachfragen."""
+        if not running_entry or running_entry.get("end") is not None:
+            self._reminder_entry_id = None
+            return
+        entry_id = running_entry.get("id")
+        bucket = int(self._entry_elapsed_seconds(running_entry) // REMINDER_SECONDS)
+        if entry_id != self._reminder_entry_id:
+            # neuer/erstmals gesehener Timer: aktuellen Stand übernehmen, ohne
+            # für bereits verstrichene Intervalle nachträglich zu erinnern
+            self._reminder_entry_id = entry_id
+            self._reminder_bucket = bucket
+            return
+        if bucket > self._reminder_bucket and bucket >= 1 and not self._reminder_active:
+            self._reminder_bucket = bucket
+            self._reminder_active = True
+            threading.Thread(
+                target=self._reminder_worker, args=(running_entry,), daemon=True
+            ).start()
+
+    def _reminder_worker(self, entry):
+        """Zeigt das selbst-schließende Popup im Hintergrund-Thread (damit die
+        Menubar nicht blockiert) und reagiert auf die Auswahl."""
+        try:
+            desc = entry.get("description") or "(ohne Beschreibung)"
+            minutes = int(self._entry_elapsed_seconds(entry) // 60)
+            text = f"„{desc}“ läuft seit {minutes} Min – noch aktuell?"
+            script = (
+                f'display dialog "{self._osa_escape(text)}" '
+                'buttons {"Wechseln", "Weiter"} default button "Weiter" '
+                f'with title "Solidtime" giving up after {REMINDER_TIMEOUT}'
+            )
+            r = subprocess.run(
+                ["osascript", "-e", script],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            # bei Timeout/„Weiter“ passiert nichts (Timer läuft weiter)
+            if "button returned:Wechseln" in (r.stdout or ""):
+                self._prompt_project_switch(entry)
+        except Exception:
+            pass
+        finally:
+            self._reminder_active = False
+
+    def _prompt_project_switch(self, entry):
+        """Zweites Fenster (ohne Timeout): Projekt aus Liste wählen und wechseln."""
+        choices = {}
+        for title, project in sorted(self.projects_by_title.items()):
+            client = project.get("_client_name") or NO_CLIENT_LABEL
+            label = f"{client} – {str(project.get('name', '')).strip()}"
+            base = label
+            n = 2
+            while label in choices:
+                label = f"{base} ({n})"
+                n += 1
+            choices[label] = project
+        if not choices:
+            return
+        items = ", ".join(f'"{self._osa_escape(c)}"' for c in choices)
+        script = (
+            f"choose from list {{{items}}} "
+            'with prompt "Auf welches Projekt wechseln?" with title "Solidtime"'
+        )
+        r = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        chosen = (r.stdout or "").strip()
+        # Abbruch liefert "false"
+        if not chosen or chosen == "false":
+            return
+        project = choices.get(chosen)
+        if project is None:
+            return
+        try:
+            self.switch_to_project(project)
+        except Exception as ex:
+            self.notify("Solidtime", f"Wechsel fehlgeschlagen: {ex}")
+        finally:
+            # UI-Update muss auf den Main-Thread zurück (AppKit ist nicht thread-safe)
+            AppHelper.callAfter(self.refresh, None)
 
     # --- UI ---
     def refresh(self, _):
@@ -459,6 +576,7 @@ class SolidtimeApp(rumps.App):
             self.item_today.title = f"Heute: {fmt_duration(total)}"
             self.item_running.title = f"Läuft: {running}" if running else "Kein laufender Timer"
             self.update_project_states()
+            self.maybe_remind(running_entry)
         except Exception as ex:
             self.set_badge("!", COLOR_RED, running=False)
             self.item_today.title = f"Fehler: {ex}"
