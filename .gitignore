@@ -2,4 +2,9 @@
 .env
 bin/*
 lib/*
+__pycache__
 pyvenv.cfg
+pyproject.toml
+.claude
+CLAUDE.md
+
