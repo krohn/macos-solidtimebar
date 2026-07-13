@@ -16,7 +16,6 @@ import subprocess
 import threading
 from AppKit import NSImage, NSMakeSize
 from Foundation import NSData
-from PyObjCTools import AppHelper
 from pathlib import Path
 
 import requests
@@ -32,10 +31,9 @@ TIMEOUT = 10
 # Label für Projekte ohne zugeordneten Kunden (eigene Gruppe im Menü)
 NO_CLIENT_LABEL = "Ohne Kunde"
 
-# Nachfrage-Popup: alle 15 Min Laufzeit desselben Timers erneut fragen,
-# ob das Projekt noch stimmt. Popup schließt sich nach 5 Sek von allein.
+# Nachfrage-Erinnerung: alle 15 Min Laufzeit desselben Timers per macOS-
+# Notification (oben rechts, mit Ping-Ton) daran erinnern, das Projekt zu prüfen.
 REMINDER_SECONDS = 15 * 60
-REMINDER_TIMEOUT = 5
 
 # Farbschwellen in Sekunden
 THRESHOLD_GREEN = int(6.5 * 3600)  # < 6:30 -> grün
@@ -390,6 +388,23 @@ class SolidtimeApp(rumps.App):
         self._used_titles.add(title)
         return title
 
+    def clear_projects(self):
+        """Entfernt alle Projekt- und Kunden-Menüpunkte, damit sie beim nächsten
+        ``ensure_projects_loaded`` frisch vom Server aufgebaut werden."""
+        for title in list(self.project_items) + list(self.client_headers):
+            try:
+                del self.menu[title]
+            except KeyError:
+                pass
+        self.projects_by_title.clear()
+        self.project_items.clear()
+        self.client_headers.clear()
+        # nur der Anchor-Titel bleibt vergeben
+        self._used_titles = {self.projects_anchor}
+        # Header-Anzeige zurücksetzen (Key bleibt der Anchor)
+        self.item_projects_header.title = self.projects_anchor
+        self._projects_loaded = False
+
     def ensure_projects_loaded(self):
         """Lädt einmalig alle aktiven Projekte und baut die Menüpunkte auf –
         gruppiert nach Kunde (deaktivierte Überschrift), Projekte eingerückt."""
@@ -529,70 +544,23 @@ class SolidtimeApp(rumps.App):
             ).start()
 
     def _reminder_worker(self, entry):
-        """Zeigt das selbst-schließende Popup im Hintergrund-Thread (damit die
-        Menubar nicht blockiert) und reagiert auf die Auswahl."""
+        """Zeigt die Erinnerung als macOS-Notification (oben rechts) mit Ping-Ton
+        im Hintergrund-Thread, damit der osascript-Aufruf die Menubar nicht
+        blockiert. Zum Wechseln öffnet der Nutzer das Menü."""
         try:
             desc = entry.get("description") or "(ohne Beschreibung)"
             minutes = int(self._entry_elapsed_seconds(entry) // 60)
             text = f"„{desc}“ läuft seit {minutes} Min – noch aktuell?"
             script = (
-                f'display dialog "{self._osa_escape(text)}" '
-                'buttons {"Wechseln", "Weiter"} default button "Weiter" '
-                f'with title "Solidtime" giving up after {REMINDER_TIMEOUT}'
+                f'display notification "{self._osa_escape(text)}" '
+                'with title "Solidtime" subtitle "Zum Wechseln das Menü öffnen" '
+                'sound name "Ping"'
             )
-            r = subprocess.run(
-                ["osascript", "-e", script],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            # bei Timeout/„Weiter“ passiert nichts (Timer läuft weiter)
-            if "button returned:Wechseln" in (r.stdout or ""):
-                self._prompt_project_switch(entry)
+            subprocess.run(["osascript", "-e", script], check=False)
         except Exception:
             pass
         finally:
             self._reminder_active = False
-
-    def _prompt_project_switch(self, entry):
-        """Zweites Fenster (ohne Timeout): Projekt aus Liste wählen und wechseln."""
-        choices = {}
-        for title, project in sorted(self.projects_by_title.items()):
-            client = project.get("_client_name") or NO_CLIENT_LABEL
-            label = f"{client} – {str(project.get('name', '')).strip()}"
-            base = label
-            n = 2
-            while label in choices:
-                label = f"{base} ({n})"
-                n += 1
-            choices[label] = project
-        if not choices:
-            return
-        items = ", ".join(f'"{self._osa_escape(c)}"' for c in choices)
-        script = (
-            f"choose from list {{{items}}} "
-            'with prompt "Auf welches Projekt wechseln?" with title "Solidtime"'
-        )
-        r = subprocess.run(
-            ["osascript", "-e", script],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        chosen = (r.stdout or "").strip()
-        # Abbruch liefert "false"
-        if not chosen or chosen == "false":
-            return
-        project = choices.get(chosen)
-        if project is None:
-            return
-        try:
-            self.switch_to_project(project)
-        except Exception as ex:
-            self.notify("Solidtime", f"Wechsel fehlgeschlagen: {ex}")
-        finally:
-            # UI-Update muss auf den Main-Thread zurück (AppKit ist nicht thread-safe)
-            AppHelper.callAfter(self.refresh, None)
 
     # --- UI ---
     def refresh(self, _):
@@ -635,6 +603,8 @@ class SolidtimeApp(rumps.App):
             item.state = 1 if project.get("id") == active_project_id and active_project_id else 0
 
     def manual_refresh(self, _):
+        # Projektliste ebenfalls neu vom Server holen
+        self.clear_projects()
         self.refresh(None)
 
 
