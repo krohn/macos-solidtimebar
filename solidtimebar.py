@@ -126,6 +126,8 @@ class SolidtimeApp(rumps.App):
 
         # laufender Time-Entry (rohes API-Objekt) bzw. None
         self.active_entry = None
+        # heute getrackte Sekunden je Projekt-ID (für Anzeige hinter Projekten)
+        self._today_by_project = {}
         # Projekt-Menüpunkte: Titel -> Projekt-Dict, Titel -> MenuItem
         self.projects_by_title = {}
         self.project_items = {}
@@ -148,8 +150,9 @@ class SolidtimeApp(rumps.App):
         self.item_today = rumps.MenuItem("Heute: --:--")
         self.item_week = rumps.MenuItem("Diese Woche: --:--")
         self.item_running = rumps.MenuItem("Kein laufender Timer")
-        # deaktivierter Header; sein Titel ist zugleich der stabile Menü-Key,
-        # der als Einfüge-Anker dient (rumps-Key = Titel beim Einfügen).
+        # Unsichtbarer Anker: dient nur als stabiler Einfüge-Punkt für die
+        # Projektliste (rumps-Key = Titel beim Einfügen). Wird ausgeblendet und
+        # nur für Fehler-/Leer-Meldungen wieder eingeblendet.
         self.item_projects_header = rumps.MenuItem("Projekt tracken:")
         self.projects_anchor = "Projekt tracken:"
         self._used_titles.add(self.projects_anchor)
@@ -165,6 +168,8 @@ class SolidtimeApp(rumps.App):
             None,
             rumps.MenuItem("Beenden", callback=rumps.quit_application),
         ]
+        # Anker unsichtbar schalten – er hat im Normalbetrieb keinen Zweck.
+        self.item_projects_header._menuitem.setHidden_(True)
 
         self.session = requests.Session()
         if self.token:
@@ -331,18 +336,23 @@ class SolidtimeApp(rumps.App):
         now = dt.datetime.now(dt.timezone.utc)
         # kumulierte Zeit je Task/Projekt, um daraus die des laufenden abzuleiten
         by_key = {}
+        # heute getrackte Zeit je Projekt-ID (für die Anzeige im Menü)
+        by_project = {}
         for e in entries:
             dur = self._entry_duration(e, now)
             total += dur
             key = self._entry_key(e)
             by_key[key] = by_key.get(key, 0) + dur
+            pid = e.get("project_id")
+            if pid is not None:
+                by_project[pid] = by_project.get(pid, 0) + dur
             if e.get("duration") is None or not e.get("end"):
                 running_desc = e.get("description") or "(ohne Beschreibung)"
                 running_entry = e
         current_task = None
         if running_entry is not None:
             current_task = by_key.get(self._entry_key(running_entry), 0)
-        return total, running_desc, running_entry, current_task
+        return total, running_desc, running_entry, current_task, by_project
 
     def fetch_week_total(self):
         """Gesamtarbeitszeit der laufenden Woche (Montag 00:00 bis Sonntag 24:00)."""
@@ -406,9 +416,15 @@ class SolidtimeApp(rumps.App):
         self.client_headers.clear()
         # nur der Anchor-Titel bleibt vergeben
         self._used_titles = {self.projects_anchor}
-        # Header-Anzeige zurücksetzen (Key bleibt der Anchor)
+        # Header-Anzeige zurücksetzen (Key bleibt der Anchor) und ausblenden
         self.item_projects_header.title = self.projects_anchor
+        self.item_projects_header._menuitem.setHidden_(True)
         self._projects_loaded = False
+
+    def _show_projects_message(self, text):
+        """Blendet den sonst versteckten Anker als Status-/Fehlermeldung ein."""
+        self.item_projects_header.title = text
+        self.item_projects_header._menuitem.setHidden_(False)
 
     def ensure_projects_loaded(self):
         """Lädt einmalig alle aktiven Projekte und baut die Menüpunkte auf –
@@ -418,11 +434,11 @@ class SolidtimeApp(rumps.App):
         try:
             projects = self.fetch_projects()
         except Exception as ex:
-            self.item_projects_header.title = f"Projekte: Fehler ({ex})"
+            self._show_projects_message(f"Projekte: Fehler ({ex})")
             return
 
         if not projects:
-            self.item_projects_header.title = "Keine aktiven Projekte"
+            self._show_projects_message("Keine aktiven Projekte")
             self._projects_loaded = True
             return
 
@@ -442,6 +458,9 @@ class SolidtimeApp(rumps.App):
             base = str(p.get("name", "")) or "(ohne Namen)"
             title = self._unique_title(f"   {base}")
             item = rumps.MenuItem(title, callback=self.on_project_click)
+            # Projekt am Item hinterlegen: der Titel bekommt später die getrackte
+            # Zeit angehängt und taugt dann nicht mehr als Lookup-Schlüssel.
+            item._solid_project = p
             self.projects_by_title[title] = p
             self.project_items[title] = item
             self.menu.insert_after(anchor, item)
@@ -491,7 +510,7 @@ class SolidtimeApp(rumps.App):
         (gleiches) Projekt wird gestoppt (Toggle), ein anderes ausgetauscht."""
         # frischen Serverstand holen, statt dem bis zu REFRESH_SECONDS alten
         # Cache zu vertrauen (Timer könnte extern gestoppt/gewechselt sein)
-        _, _, active, _ = self.fetch_today()
+        _, _, active, _, _ = self.fetch_today()
         active_running = bool(active) and active.get("end") is None
         same_project = active_running and active.get("project_id") == project.get("id")
         # Laufenden Timer immer zuerst stoppen (Solidtime erlaubt nur einen
@@ -503,7 +522,7 @@ class SolidtimeApp(rumps.App):
             self.start_entry(project)
 
     def on_project_click(self, sender):
-        project = self.projects_by_title.get(sender.title)
+        project = getattr(sender, "_solid_project", None)
         if project is None:
             return
         try:
@@ -607,9 +626,10 @@ class SolidtimeApp(rumps.App):
             return
         try:
             self.ensure_projects_loaded()
-            total, running, running_entry, current_task = self.fetch_today()
+            total, running, running_entry, current_task, by_project = self.fetch_today()
             week_total = self.fetch_week_total()
             self.active_entry = running_entry
+            self._today_by_project = by_project
             status = pick_status(total)
             color = STATUS_COLORS[status]
             if self.last_status is not None and status != self.last_status:
@@ -632,13 +652,19 @@ class SolidtimeApp(rumps.App):
             self.item_today.title = f"Fehler: {ex}"
 
     def update_project_states(self):
-        """Setzt das Häkchen beim aktuell laufenden Projekt."""
+        """Setzt das Häkchen beim laufenden Projekt und hängt die heute
+        getrackte Zeit in Klammern an; ohne getrackte Zeit ohne Klammer."""
         active_project_id = None
         if self.active_entry and self.active_entry.get("end") is None:
             active_project_id = self.active_entry.get("project_id")
         for title, item in self.project_items.items():
             project = self.projects_by_title.get(title, {})
-            item.state = 1 if project.get("id") == active_project_id and active_project_id else 0
+            pid = project.get("id")
+            item.state = 1 if pid == active_project_id and active_project_id else 0
+            # `title` ist der stabile Basis-Titel (zugleich Menü-Key); die Zeit
+            # wird nur an der Anzeige (item.title) angehängt.
+            secs = int(self._today_by_project.get(pid, 0))
+            item.title = f"{title} ({fmt_duration(secs)})" if secs >= 60 else title
 
     def manual_refresh(self, _):
         # Projektliste ebenfalls neu vom Server holen
