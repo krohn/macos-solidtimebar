@@ -141,6 +141,10 @@ class SolidtimeApp(rumps.App):
         self._reminder_bucket = 0
         self._reminder_active = False
 
+        # Leerlauf-Erinnerung: Zeitpunkt der nächsten Nachfrage, solange kein
+        # Timer läuft. None -> beim nächsten Leerlauf sofort erinnern (u. a. Start).
+        self._idle_reminder_next = None
+
         self.item_today = rumps.MenuItem("Heute: --:--")
         self.item_week = rumps.MenuItem("Diese Woche: --:--")
         self.item_running = rumps.MenuItem("Kein laufender Timer")
@@ -156,6 +160,7 @@ class SolidtimeApp(rumps.App):
             None,
             self.item_projects_header,
             None,
+            rumps.MenuItem("Solidtime öffnen", callback=self.open_app),
             rumps.MenuItem("Jetzt aktualisieren", callback=self.manual_refresh),
             None,
             rumps.MenuItem("Beenden", callback=rumps.quit_application),
@@ -203,7 +208,7 @@ class SolidtimeApp(rumps.App):
         if running:
             prefix = "● "
         else:
-            prefix = "II "
+            prefix = "○ "
             color = self.dim(color)
 
         pil_img, w_px, h_px, scale = render_badge(f"{prefix}{time_text}", color)
@@ -562,6 +567,38 @@ class SolidtimeApp(rumps.App):
         finally:
             self._reminder_active = False
 
+    def maybe_remind_idle(self, running):
+        """Erinnert beim Start und danach alle REMINDER_SECONDS daran, zu
+        tracken, solange kein Timer läuft. Sobald ein Timer läuft, wird der
+        Zeitpunkt zurückgesetzt, damit der nächste Leerlauf sofort erinnert."""
+        if running:
+            self._idle_reminder_next = None
+            return
+        now = dt.datetime.now(dt.timezone.utc)
+        if self._idle_reminder_next is not None and now < self._idle_reminder_next:
+            return
+        self._idle_reminder_next = now + dt.timedelta(seconds=REMINDER_SECONDS)
+        if self._reminder_active:
+            return
+        self._reminder_active = True
+        threading.Thread(target=self._idle_reminder_worker, daemon=True).start()
+
+    def _idle_reminder_worker(self):
+        """Leerlauf-Erinnerung als macOS-Notification (oben rechts) mit Ping-Ton
+        im Hintergrund-Thread, damit osascript die Menubar nicht blockiert."""
+        try:
+            text = "Kein Timer läuft – jetzt tracken?"
+            script = (
+                f'display notification "{self._osa_escape(text)}" '
+                'with title "Solidtime" subtitle "Zum Starten das Menü öffnen" '
+                'sound name "Ping"'
+            )
+            subprocess.run(["osascript", "-e", script], check=False)
+        except Exception:
+            pass
+        finally:
+            self._reminder_active = False
+
     # --- UI ---
     def refresh(self, _):
         if not self.url or not self.token:
@@ -589,6 +626,7 @@ class SolidtimeApp(rumps.App):
             self.item_running.title = f"Läuft: {running}" if running else "Kein laufender Timer"
             self.update_project_states()
             self.maybe_remind(running_entry)
+            self.maybe_remind_idle(bool(running))
         except Exception as ex:
             self.set_badge("!", COLOR_RED, running=False)
             self.item_today.title = f"Fehler: {ex}"
@@ -606,6 +644,11 @@ class SolidtimeApp(rumps.App):
         # Projektliste ebenfalls neu vom Server holen
         self.clear_projects()
         self.refresh(None)
+
+    def open_app(self, _):
+        """Öffnet die Solidtime-Weboberfläche im Standardbrowser."""
+        if self.url:
+            subprocess.run(["open", self.url], check=False)
 
 
 if __name__ == "__main__":
