@@ -23,7 +23,29 @@ import rumps
 from PIL import Image, ImageDraw, ImageFont
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+def _load_env():
+    """Lädt die .env robust – im Repo-Betrieb wie im gebauten .app-Bundle.
+
+    Suchreihenfolge (erste existierende Datei gewinnt):
+      1. $SOLIDTIMEBAR_ENV – expliziter Pfad
+      2. ~/.config/solidtimebar/.env – externe Config, überschreibt die im
+         Bundle eingebettete .env (Token ändern ohne Neu-Bauen)
+      3. .env neben dem Skript bzw. in den Bundle-Resources
+    """
+    candidates = []
+    override = os.environ.get("SOLIDTIMEBAR_ENV")
+    if override:
+        candidates.append(Path(override))
+    candidates.append(Path.home() / ".config" / "solidtimebar" / ".env")
+    candidates.append(Path(__file__).resolve().parent / ".env")
+    for path in candidates:
+        if path.is_file():
+            load_dotenv(path)
+            return
+    load_dotenv()  # Fallback: Standardsuche im Arbeitsverzeichnis
+
+
+_load_env()
 
 REFRESH_SECONDS = 60
 TIMEOUT = 10
@@ -38,6 +60,18 @@ REMINDER_SECONDS = 15 * 60
 # Farbschwellen in Sekunden
 THRESHOLD_GREEN = int(6.5 * 3600)  # < 6:30 -> grün
 THRESHOLD_YELLOW = int(7.5 * 3600)  # < 7:30 -> gelb, sonst rot
+
+# Feierabend-Nachfragen: sobald die heute getrackte Zeit eine dieser Schwellen
+# überschreitet, einmalig per Ping-Notification erinnern. Vorrangig – wird nicht
+# durch andere laufende Reminder unterdrückt.
+FEIERABEND_THRESHOLDS = sorted(
+    {
+        THRESHOLD_GREEN,  # 6:30
+        THRESHOLD_YELLOW,  # 7:30
+        int(7 * 3600 + 42 * 60),  # 7:42
+        int(8 * 3600),  # 8:00
+    }
+)
 
 COLOR_GREEN = (76, 217, 100, 255)
 COLOR_YELLOW = (255, 204, 0, 255)
@@ -54,6 +88,10 @@ STATUS_COLORS = {
     "yellow": COLOR_YELLOW,
     "red": COLOR_RED,
 }
+
+# Reihenfolge der Schwellen: höher = mehr Arbeitszeit. Für die Erkennung, ob
+# ein Statuswechsel eine Schwelle nach oben überschreitet (Feierabend-Nachfrage).
+STATUS_RANK = {"green": 0, "yellow": 1, "red": 2}
 
 
 def pick_status(total_seconds):
@@ -146,6 +184,11 @@ class SolidtimeApp(rumps.App):
         # Leerlauf-Erinnerung: Zeitpunkt der nächsten Nachfrage, solange kein
         # Timer läuft. None -> beim nächsten Leerlauf sofort erinnern (u. a. Start).
         self._idle_reminder_next = None
+
+        # Feierabend-Nachfrage: bereits gemeldete Schwellen (Sekunden), damit jede
+        # Schwelle pro Tag nur einmal auslöst. Wird beim Tageswechsel (fallende
+        # Tageszeit) automatisch wieder freigegeben.
+        self._feierabend_fired = set()
 
         self.item_today = rumps.MenuItem("Heute: --:--")
         self.item_week = rumps.MenuItem("Diese Woche: --:--")
@@ -618,6 +661,47 @@ class SolidtimeApp(rumps.App):
         finally:
             self._reminder_active = False
 
+    def maybe_remind_feierabend(self, total_seconds):
+        """Erinnert einmalig, sobald die heute getrackte Zeit eine Feierabend-
+        Schwelle (FEIERABEND_THRESHOLDS) überschreitet. Fällt die Tageszeit unter
+        eine bereits gemeldete Schwelle (Tageswechsel-Reset), wird diese wieder
+        freigegeben, damit sie erneut auslösen kann."""
+        self._feierabend_fired = {t for t in self._feierabend_fired if t <= total_seconds}
+        crossed = [
+            t
+            for t in FEIERABEND_THRESHOLDS
+            if total_seconds >= t and t not in self._feierabend_fired
+        ]
+        if not crossed:
+            return
+        # Alle überschrittenen Schwellen als gemeldet markieren, aber nur einmal
+        # (für die höchste) erinnern – kein Doppel-Ping bei Sprüngen (z. B. nach
+        # Aufwachen aus dem Ruhezustand).
+        self._feierabend_fired.update(crossed)
+        self.remind_feierabend(total_seconds)
+
+    def remind_feierabend(self, total_seconds):
+        """Einmalige Feierabend-Nachfrage im Hintergrund-Thread, damit osascript
+        die Menubar nicht blockiert. Vorrangig: startet ohne _reminder_active-
+        Guard, setzt ihn aber, um überlappende Töne anderer Reminder zu vermeiden."""
+        self._reminder_active = True
+        threading.Thread(target=self._feierabend_worker, args=(total_seconds,), daemon=True).start()
+
+    def _feierabend_worker(self, total_seconds):
+        try:
+            time_str = fmt_duration(total_seconds)
+            text = f"Schon {time_str} heute – Zeit für Feierabend?"
+            script = (
+                f'display notification "{self._osa_escape(text)}" '
+                'with title "Solidtime" subtitle "Zum Stoppen das Menü öffnen" '
+                'sound name "Ping"'
+            )
+            subprocess.run(["osascript", "-e", script], check=False)
+        except Exception:
+            pass
+        finally:
+            self._reminder_active = False
+
     # --- UI ---
     def refresh(self, _):
         if not self.url or not self.token:
@@ -633,7 +717,11 @@ class SolidtimeApp(rumps.App):
             status = pick_status(total)
             color = STATUS_COLORS[status]
             if self.last_status is not None and status != self.last_status:
-                self.notify_status(status, total)
+                # Aufwärts-Wechsel erledigt der Feierabend-Reminder über die
+                # Schwellen-Liste; nur Abwärts-Wechsel (z. B. Tageswechsel-Reset)
+                # als stille Meldung anzeigen.
+                if STATUS_RANK[status] < STATUS_RANK[self.last_status]:
+                    self.notify_status(status, total)
             self.last_status = status
             # bei laufendem Timer: „Task heute / Tag gesamt“, sonst nur Tag gesamt
             if running:
@@ -645,6 +733,9 @@ class SolidtimeApp(rumps.App):
             self.item_week.title = f"Diese Woche: {fmt_duration(week_total)}"
             self.item_running.title = f"Läuft: {running}" if running else "Kein laufender Timer"
             self.update_project_states()
+            # Feierabend-Reminder zuerst: hat Vorrang und darf die anderen
+            # Reminder in diesem Tick durch _reminder_active unterdrücken.
+            self.maybe_remind_feierabend(total)
             self.maybe_remind(running_entry)
             self.maybe_remind_idle(bool(running))
         except Exception as ex:
