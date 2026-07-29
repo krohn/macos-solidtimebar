@@ -8,3 +8,13 @@ pyproject.toml
 .claude
 CLAUDE.md
 
+# py2app-Build-Artefakte
+build/
+dist/
+.venv/
+.eggs/
+*.egg-info/
+
+# Icon-Zwischenprodukt (wird von make_icon.py erzeugt)
+assets/solidtime.iconset/
+

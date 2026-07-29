@@ -23,7 +23,29 @@ import rumps
 from PIL import Image, ImageDraw, ImageFont
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+def _load_env():
+    """Lädt die .env robust – im Repo-Betrieb wie im gebauten .app-Bundle.
+
+    Suchreihenfolge (erste existierende Datei gewinnt):
+      1. $SOLIDTIMEBAR_ENV – expliziter Pfad
+      2. ~/.config/solidtimebar/.env – externe Config, überschreibt die im
+         Bundle eingebettete .env (Token ändern ohne Neu-Bauen)
+      3. .env neben dem Skript bzw. in den Bundle-Resources
+    """
+    candidates = []
+    override = os.environ.get("SOLIDTIMEBAR_ENV")
+    if override:
+        candidates.append(Path(override))
+    candidates.append(Path.home() / ".config" / "solidtimebar" / ".env")
+    candidates.append(Path(__file__).resolve().parent / ".env")
+    for path in candidates:
+        if path.is_file():
+            load_dotenv(path)
+            return
+    load_dotenv()  # Fallback: Standardsuche im Arbeitsverzeichnis
+
+
+_load_env()
 
 REFRESH_SECONDS = 60
 TIMEOUT = 10
