@@ -7,7 +7,7 @@ Hinweise für Coding-Agents in diesem Repository.
 SolidtimeBar ist eine native macOS-Menubar-App (Swift, AppKit + SwiftUI), die die heute getrackte Arbeitszeit aus einer [Solidtime](https://www.solidtime.io)-Instanz anzeigt.
 
 - **Pill:** Tagessumme als Segment in Statusfarbe (grün < 6:30, gelb < 7:30, sonst rot); bei laufendem Timer davor Punkt in Projektfarbe, Projektname und Zeit des Projekts heute.
-- **Menü (Linksklick):** Kopfbereich mit Heute/Woche/laufendem Timer, Projekte nach Kunde gruppiert (Klick startet/wechselt/stoppt den Timer), „Solidtime öffnen“, „Aktualisieren“, „Beim Anmelden starten“, „Beenden“.
+- **Menü (Linksklick):** Kopfbereich mit Heute/Woche, Balken mit der Verteilung der heutigen Zeit auf Projekte (Hover zeigt Name/Stunden) und laufendem Timer, Projekte nach Kunde gruppiert (Klick startet/wechselt/stoppt den Timer), „Solidtime öffnen“, „Aktualisieren“, „Beim Anmelden starten“, „Beenden“.
 - **Erinnerungen:** alle 15 Min Laufzeit, im Leerlauf, Feierabend-Nachfragen ab 6:30 / 7:30 / 7:42 / 8:00.
 
 ## Sprache

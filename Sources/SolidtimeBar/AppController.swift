@@ -244,6 +244,7 @@ final class AppController: NSObject, NSMenuDelegate {
             running: today?.running.map {
                 (projectName(for: $0), $0.description, Color(nsColor: projectColor(for: $0.projectId) ?? .white))
             },
+            distribution: distribution(),
             error: errorMessage
         ).menuItem())
         menu.addItem(.separator())
@@ -308,6 +309,25 @@ final class AppController: NSObject, NSMenuDelegate {
             item.representedObject = p.project.id
             menu.addItem(item)
         }
+    }
+
+    /// Heutige Zeit je Projekt absteigend; Zeit ohne Projekt als eigenes Segment.
+    private func distribution() -> [DistributionBar.Segment] {
+        guard let today else { return [] }
+        var segments = today.byProject.map { id, secs in
+            let project = projects?.first(where: { $0.project.id == id })?.project
+            return DistributionBar.Segment(
+                id: id,
+                name: project?.name ?? "Unbekanntes Projekt",
+                color: Color(nsColor: NSColor(hex: project?.color) ?? .systemGray),
+                seconds: secs
+            )
+        }
+        let withoutProject = today.total - today.byProject.values.reduce(0, +)
+        if withoutProject > 0 {
+            segments.append(.init(id: "", name: "Ohne Projekt", color: Color(nsColor: .systemGray), seconds: withoutProject))
+        }
+        return segments.filter { $0.seconds > 0 }.sorted { $0.seconds > $1.seconds }
     }
 
     private func colorDot(_ color: NSColor) -> NSImage {
