@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 /// Menubar-Item, Menü, periodischer Refresh und Erinnerungen.
@@ -253,6 +254,9 @@ final class AppController: NSObject, NSMenuDelegate {
         menu.addItem(action("Solidtime öffnen", #selector(openWeb), symbol: "safari"))
         menu.addItem(action("Aktualisieren", #selector(manualRefresh), key: "r", symbol: "arrow.clockwise"))
         menu.addItem(.separator())
+        let login = action("Beim Anmelden starten", #selector(toggleLaunchAtLogin), symbol: "person.badge.clock")
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(login)
         menu.addItem(action(
             "Beenden", #selector(NSApplication.terminate(_:)), key: "q", symbol: "power", target: NSApp
         ))
@@ -358,5 +362,24 @@ final class AppController: NSObject, NSMenuDelegate {
         if let url = URL(string: config.url), !config.url.isEmpty {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    /// Autostart per Login-Item (SMAppService) an-/ausschalten.
+    @objc private func toggleLaunchAtLogin() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled {
+                try service.unregister()
+            } else {
+                try service.register()
+            }
+        } catch {
+            notifier.notify(title: "Solidtime", body: "Autostart fehlgeschlagen: \(error.localizedDescription)")
+        }
+        // Muss der Nutzer erst in den Systemeinstellungen zustimmen, dorthin führen
+        if service.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        rebuildMenu()
     }
 }

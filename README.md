@@ -19,8 +19,4 @@ cp env.example .env   # SOLIDTIME_URL und SOLIDTIME_TOKEN eintragen
 
 Token später ändern ohne Neu-Bauen: `~/.config/solidtimebar/.env` anlegen.
 
-Autostart:
-
-```bash
-osascript -e 'tell application "System Events" to make login item at end with properties {path:"/Applications/SolidtimeBar.app", hidden:false}'
-```
+Autostart: im Menü „Beim Anmelden starten“ anhaken.
