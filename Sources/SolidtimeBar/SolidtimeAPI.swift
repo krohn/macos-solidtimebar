@@ -59,7 +59,11 @@ private struct Membership: Decodable {
 }
 
 private struct Page<T: Decodable>: Decodable {
-    struct Meta: Decodable { let lastPage: Int? }
+    struct Meta: Decodable {
+        let lastPage: Int?
+        /// nur bei Time-Entries (limit/offset statt page)
+        let total: Int?
+    }
     let data: [T]
     let meta: Meta?
 }
@@ -167,12 +171,23 @@ actor SolidtimeAPI {
 
     // MARK: Time-Entries
 
+    /// Time-Entries des eigenen Members im Zeitraum. Der Endpunkt ignoriert `page`
+    /// und blättert per limit/offset (meta.total), daher eigene Schleife.
     private func fetchEntries(from start: Date, to end: Date) async throws -> [TimeEntry] {
-        let org = try await resolveMembership().org
-        return try await getAll(
-            "/api/v1/organizations/\(org)/time-entries",
-            query: ["start": formatISODate(start), "end": formatISODate(end)]
-        )
+        let (org, member) = try await resolveMembership()
+        let limit = 500
+        var results: [TimeEntry] = []
+        while true {
+            let query = [
+                "start": formatISODate(start), "end": formatISODate(end), "member_id": member,
+                "limit": String(limit), "offset": String(results.count),
+            ]
+            let data = try await request("GET", "/api/v1/organizations/\(org)/time-entries", query: query)
+            let body = try decoder.decode(Page<TimeEntry>.self, from: data)
+            results += body.data
+            guard body.data.count == limit, results.count < body.meta?.total ?? 0 else { break }
+        }
+        return results
     }
 
     func fetchToday() async throws -> TodaySummary {
@@ -263,6 +278,11 @@ actor SolidtimeAPI {
         // Timer); scheitert danach startEntry, bleibt kein Timer laufen.
         if let active { try await stopEntry(active) }
         if active?.projectId != project.id { try await startEntry(project) }
+    }
+
+    /// Stoppt den laufenden Timer (falls einer läuft).
+    func stopRunning() async throws {
+        if let active = try await fetchToday().running { try await stopEntry(active) }
     }
 }
 

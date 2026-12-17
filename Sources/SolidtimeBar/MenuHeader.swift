@@ -8,7 +8,7 @@ struct MenuHeader: View {
     let today: String
     let todayColor: Color
     let week: String
-    let running: (project: String, description: String?, color: Color)?
+    let running: (project: String, description: String?, color: Color, symbol: String)?
     /// heutige Zeit je Projekt, absteigend sortiert
     let distribution: [DistributionBar.Segment]
     let error: String?
@@ -40,7 +40,8 @@ struct MenuHeader: View {
                     .lineLimit(2)
             } else if let running {
                 HStack(spacing: 8) {
-                    Circle().fill(running.color).frame(width: 8, height: 8)
+                    Image(systemName: running.symbol).font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(running.color)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(running.project).font(.callout.weight(.medium)).lineLimit(1)
                         if let description = running.description, description != running.project {
