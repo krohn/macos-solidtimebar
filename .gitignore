@@ -1,20 +1,8 @@
-# Created by venv; see https://docs.python.org/3/library/venv.html
 .env
-bin/*
-lib/*
-__pycache__
-pyvenv.cfg
-pyproject.toml
 .claude
 CLAUDE.md
 
-# py2app-Build-Artefakte
-build/
+# Build-Artefakte
+.build/
+.swiftpm/
 dist/
-.venv/
-.eggs/
-*.egg-info/
-
-# Icon-Zwischenprodukt (wird von make_icon.py erzeugt)
-assets/solidtime.iconset/
-

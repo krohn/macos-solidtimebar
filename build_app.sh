@@ -1,27 +1,41 @@
 #!/bin/bash
-# Baut SolidtimeBar.app mit py2app und installiert sie nach /Applications.
+# Baut SolidtimeBar.app (Swift) und installiert sie nach /Applications.
 #
 # Nutzung:
 #   ./build_app.sh            bauen + nach /Applications installieren + starten
 #   ./build_app.sh --build    nur bauen (Ergebnis: dist/SolidtimeBar.app)
 #
-# Nach jeder Code-Änderung in solidtimebar.py neu ausführen – py2app erzeugt
-# ein statisches Bundle, das sich nicht automatisch aktualisiert.
+# Nach jeder Code-Änderung neu ausführen – das Bundle aktualisiert sich nicht selbst.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PY=.venv/bin/python
+APP=dist/SolidtimeBar.app
 
-# Die globale ~/.config/pip/pip.conf setzt "user = true"; das bricht Builds im
-# venv. Für diesen Prozess abschalten.
-export PIP_USER=0
+echo "==> Kompiliere (release) ..."
+swift build -c release
+BIN="$(swift build -c release --show-bin-path)/SolidtimeBar"
 
-echo "==> Baue Bundle mit py2app ..."
-rm -rf build dist
-"$PY" setup.py py2app >/dev/null
+echo "==> Baue Bundle ..."
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/SolidtimeBar"
+cp Resources/Info.plist "$APP/Contents/Info.plist"
+# Build-Nummer = Anzahl Commits, dazu Commit-Hash (Suffix „+“ bei uncommitteten Änderungen)
+BUILD="$(git rev-list --count HEAD)"
+COMMIT="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- Sources Resources Package.swift || echo +)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :SolidtimeBarCommit string $COMMIT" "$APP/Contents/Info.plist"
+cp assets/solidtime.icns "$APP/Contents/Resources/solidtime.icns"
+# Die .env (mit Token!) wird ins Bundle eingebettet. Sie kann zur Laufzeit von
+# ~/.config/solidtimebar/.env überschrieben werden – siehe Config.load().
+if [ -f .env ]; then
+    cp .env "$APP/Contents/Resources/.env"
+fi
+# Ad-hoc-Signatur: nötig, damit macOS Notifications für das Bundle zulässt
+codesign --force --sign - "$APP"
 
 if [ "${1:-}" = "--build" ]; then
-    echo "==> Fertig: dist/SolidtimeBar.app"
+    echo "==> Fertig: $APP"
     exit 0
 fi
 
@@ -30,7 +44,8 @@ pkill -f "/Applications/SolidtimeBar.app" 2>/dev/null || true
 sleep 1
 
 echo "==> Installiere nach /Applications ..."
-ditto dist/SolidtimeBar.app /Applications/SolidtimeBar.app
+rm -rf /Applications/SolidtimeBar.app
+ditto "$APP" /Applications/SolidtimeBar.app
 
 echo "==> Starte App ..."
 open /Applications/SolidtimeBar.app
