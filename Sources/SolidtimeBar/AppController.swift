@@ -379,6 +379,8 @@ final class AppController: NSObject, NSMenuDelegate {
         menu.addItem(action("Aktualisieren", #selector(manualRefresh), key: "r", symbol: "arrow.clockwise"))
         menu.addItem(.separator())
         menu.addItem(action("Einstellungen …", #selector(openSettings), key: ",", symbol: "gearshape"))
+        menu.addItem(.separator())
+        menu.addItem(disabled(versionText))
         menu.addItem(action(
             "Beenden", #selector(NSApplication.terminate(_:)), key: "q", symbol: "power", target: NSApp
         ))
@@ -455,6 +457,16 @@ final class AppController: NSObject, NSMenuDelegate {
 
     private func projectSymbol(for projectId: String?) -> String? {
         projects?.first(where: { $0.project.id == projectId }).flatMap { settings.symbol(for: $0.project) }
+    }
+
+    /// „Version 2.0.0 (Build 26 · abc1234)“ aus der Info.plist; ohne Bundle „Entwicklungs-Build“.
+    private var versionText: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        guard let version = info["CFBundleShortVersionString"] as? String else { return "Entwicklungs-Build" }
+        var details = [(info["CFBundleVersion"] as? String).map { "Build \($0)" }]
+        details.append(info["SolidtimeBarCommit"] as? String)
+        let extra = details.compactMap { $0 }.joined(separator: " · ")
+        return extra.isEmpty ? "Version \(version)" : "Version \(version) (\(extra))"
     }
 
     private func disabled(_ title: String) -> NSMenuItem {

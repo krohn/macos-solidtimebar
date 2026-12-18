@@ -20,6 +20,11 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/SolidtimeBar"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+# Build-Nummer = Anzahl Commits, dazu Commit-Hash (Suffix „+“ bei uncommitteten Änderungen)
+BUILD="$(git rev-list --count HEAD)"
+COMMIT="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- Sources Resources Package.swift || echo +)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :SolidtimeBarCommit string $COMMIT" "$APP/Contents/Info.plist"
 cp assets/solidtime.icns "$APP/Contents/Resources/solidtime.icns"
 # Die .env (mit Token!) wird ins Bundle eingebettet. Sie kann zur Laufzeit von
 # ~/.config/solidtimebar/.env überschrieben werden – siehe Config.load().
