@@ -88,7 +88,8 @@ final class SettingsStore: ObservableObject {
     /// Arbeitstage pro Woche (1–7): Teiler für den Schnitt und das Tagessoll
     @Published var workDays: Int {
         didSet {
-            workDays = min(max(workDays, 1), 7)
+            // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
+            if !(1...7).contains(workDays) { workDays = min(max(workDays, 1), 7) }
             UserDefaults.standard.set(workDays, forKey: Self.workDaysKey)
             onChange?()
         }
@@ -96,7 +97,8 @@ final class SettingsStore: ObservableObject {
     /// Wochenarbeitszeit in Stunden; 0 = keine Soll-Linie
     @Published var weeklyHours: Double {
         didSet {
-            weeklyHours = min(max(weeklyHours, 0), 80)
+            // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
+            if !(0...80).contains(weeklyHours) { weeklyHours = min(max(weeklyHours, 0), 80) }
             UserDefaults.standard.set(weeklyHours, forKey: Self.weeklyHoursKey)
             onChange?()
         }
@@ -108,14 +110,16 @@ final class SettingsStore: ObservableObject {
     /// Nachfrage „noch aktuell?“ alle n Minuten Laufzeit desselben Timers; 0 = nie
     @Published var runningReminderMinutes: Int {
         didSet {
-            runningReminderMinutes = min(max(runningReminderMinutes, 0), 480)
+            // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
+            if !(0...480).contains(runningReminderMinutes) { runningReminderMinutes = min(max(runningReminderMinutes, 0), 480) }
             UserDefaults.standard.set(runningReminderMinutes, forKey: Self.runningReminderKey)
         }
     }
     /// Nachfrage „jetzt tracken?“ alle n Minuten ohne laufenden Timer; 0 = nie
     @Published var idleReminderMinutes: Int {
         didSet {
-            idleReminderMinutes = min(max(idleReminderMinutes, 0), 480)
+            // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
+            if !(0...480).contains(idleReminderMinutes) { idleReminderMinutes = min(max(idleReminderMinutes, 0), 480) }
             UserDefaults.standard.set(idleReminderMinutes, forKey: Self.idleReminderKey)
         }
     }
@@ -139,7 +143,8 @@ final class SettingsStore: ObservableObject {
     /// so viele Minuten vor Meeting-Beginn nachfragen (0 = zum Start)
     @Published var meetingLeadMinutes: Int {
         didSet {
-            meetingLeadMinutes = min(max(meetingLeadMinutes, 0), 30)
+            // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
+            if !(0...30).contains(meetingLeadMinutes) { meetingLeadMinutes = min(max(meetingLeadMinutes, 0), 30) }
             UserDefaults.standard.set(meetingLeadMinutes, forKey: Self.meetingLeadKey)
         }
     }
@@ -150,7 +155,8 @@ final class SettingsStore: ObservableObject {
     /// so viele Minuten vor Meeting-Ende nachfragen (0 = zum Ende)
     @Published var meetingBeforeEndMinutes: Int {
         didSet {
-            meetingBeforeEndMinutes = min(max(meetingBeforeEndMinutes, 0), 30)
+            // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
+            if !(0...30).contains(meetingBeforeEndMinutes) { meetingBeforeEndMinutes = min(max(meetingBeforeEndMinutes, 0), 30) }
             UserDefaults.standard.set(meetingBeforeEndMinutes, forKey: Self.meetingBeforeEndMinutesKey)
         }
     }
@@ -161,7 +167,8 @@ final class SettingsStore: ObservableObject {
     /// so viele Minuten nach Meeting-Ende nachfragen (0 = zum Ende)
     @Published var meetingAfterEndMinutes: Int {
         didSet {
-            meetingAfterEndMinutes = min(max(meetingAfterEndMinutes, 0), 30)
+            // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
+            if !(0...30).contains(meetingAfterEndMinutes) { meetingAfterEndMinutes = min(max(meetingAfterEndMinutes, 0), 30) }
             UserDefaults.standard.set(meetingAfterEndMinutes, forKey: Self.meetingAfterEndMinutesKey)
         }
     }
