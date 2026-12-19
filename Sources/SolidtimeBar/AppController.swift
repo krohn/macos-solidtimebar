@@ -105,11 +105,8 @@ final class AppController: NSObject, NSPopoverDelegate {
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         notifier.onClick = { [weak self] in self?.showPanel(.main) }
         notifier.onStop = { [weak self] in self?.stopTimer() }
-        updates.onUpdate = { [weak self] version, url in
-            self?.notifier.notify(
-                title: "SolidtimeBar \(version) verfügbar", body: "Zum Öffnen der Release-Seite hier klicken", url: url
-            )
-        }
+        updates.onUpdate = { [weak self] version, url in self?.notifyUpdate(version: version, url: url) }
+        settings.preview = { [weak self] kind in self?.preview(kind) }
         updates.automatic = settings.autoUpdateCheck
         updates.start()
         applyWorkTime()
@@ -158,23 +155,46 @@ final class AppController: NSObject, NSPopoverDelegate {
         }
     }
 
-    /// Fragt zu Beginn eines Kalender-Termins nach, ob der Timer wechseln soll.
+    /// Fragt zu Beginn, vor und nach dem Ende von Kalender-Terminen nach, ob der Timer wechseln soll.
     private func checkMeetings() {
-        guard settings.meetingReminders else { return }
-        let due = meetings.due(
-            now: Date(), lead: TimeInterval(settings.meetingLeadMinutes * 60),
-            excluded: settings.meetingExcludedCalendars
+        let now = Date()
+        let moments: [(MeetingWatcher.Moment, Bool, Int)] = [
+            (.start, settings.meetingReminders, settings.meetingLeadMinutes),
+            (.beforeEnd, settings.meetingBeforeEndReminders, settings.meetingBeforeEndMinutes),
+            (.afterEnd, settings.meetingAfterEndReminders, settings.meetingAfterEndMinutes),
+        ]
+        for (moment, enabled, minutes) in moments where enabled {
+            let due = meetings.due(
+                now: now, moment: moment, offset: TimeInterval(minutes * 60),
+                excluded: settings.meetingExcludedCalendars
+            )
+            // mehrere gleichzeitig: eine Notification fürs erste
+            guard let meeting = due.first else { continue }
+            notifyMeeting(meeting, moment: moment, now: now)
+        }
+    }
+
+    private func notifyMeeting(_ meeting: MeetingWatcher.Meeting, moment: MeetingWatcher.Moment, now: Date) {
+        let start = meeting.start.formatted(date: .omitted, time: .shortened)
+        let end = meeting.end.formatted(date: .omitted, time: .shortened)
+        let running = today?.running.map { "„\(projectName(for: $0))“" }
+        let (subtitle, body): (String, String) = switch moment {
+        case .start: (
+            meeting.start > now ? "Beginnt um \(start)" : "Hat um \(start) begonnen",
+            running.map { "\($0) läuft – Task wechseln?" } ?? "Kein Timer läuft – Task starten?"
         )
-        // mehrere gleichzeitig: eine Notification fürs erste
-        guard let meeting = due.first else { return }
-        let time = meeting.start.formatted(date: .omitted, time: .shortened)
-        let running = today?.running
+        case .beforeEnd: (
+            meeting.end > now ? "Endet um \(end)" : "Hat um \(end) geendet",
+            running.map { "\($0) läuft – gleich Task wechseln?" } ?? "Kein Timer läuft – Meeting noch erfassen?"
+        )
+        case .afterEnd: (
+            "Hat um \(end) geendet",
+            running.map { "\($0) läuft noch – Task wechseln?" } ?? "Kein Timer läuft – nächsten Task starten?"
+        )
+        }
         notifier.notify(
-            title: "Meeting: \(meeting.title)",
-            subtitle: meeting.start > Date() ? "Beginnt um \(time)" : "Hat um \(time) begonnen",
-            body: running.map { "„\(projectName(for: $0))“ läuft – Task wechseln?" } ?? "Kein Timer läuft – Task starten?",
-            ping: true,
-            category: running == nil ? nil : Notifier.stopCategory
+            title: "Meeting: \(meeting.title)", subtitle: subtitle, body: body,
+            ping: true, category: running == nil ? nil : Notifier.stopCategory
         )
     }
 
@@ -539,12 +559,7 @@ final class AppController: NSObject, NSPopoverDelegate {
         guard let next = reminderNext, now >= next else { return false }
         reminderNext = upcoming()
         guard allowed, settings.remindersActive(at: now) else { return false }
-        notifier.notify(
-            title: "Solidtime",
-            subtitle: "Zum Wechseln hier klicken",
-            body: "„\(projectName(for: entry))“ läuft seit \(elapsed / 60) Min – noch aktuell?",
-            ping: true
-        )
+        notifyRunning(project: projectName(for: entry), minutes: elapsed / 60)
         return true
     }
 
@@ -561,10 +576,7 @@ final class AppController: NSObject, NSPopoverDelegate {
         if let next = idleReminderNext, now < next { return }
         idleReminderNext = now.addingTimeInterval(TimeInterval(interval))
         guard allowed else { return }
-        notifier.notify(
-            title: "Solidtime", subtitle: "Zum Starten hier klicken", body: "Kein Timer läuft – jetzt tracken?",
-            ping: true
-        )
+        notifyIdle()
     }
 
     /// Warnt einmalig, sobald die heutige Zeit eine Schwelle aus den Einstellungen
@@ -578,13 +590,69 @@ final class AppController: NSObject, NSPopoverDelegate {
         guard let highest = crossed.max() else { return false }
         // alle als gemeldet markieren, aber nur einmal pingen (z. B. nach Aufwachen)
         feierabendFired.formUnion(crossed)
+        notifyWarning(highest)
+        return true
+    }
+
+    // MARK: - Notification-Texte (auch für die Vorschau in den Einstellungen)
+
+    private func notifyRunning(project: String, minutes: Int) {
+        notifier.notify(
+            title: "Solidtime",
+            subtitle: "Zum Wechseln hier klicken",
+            body: "„\(project)“ läuft seit \(minutes) Min – noch aktuell?",
+            ping: true
+        )
+    }
+
+    private func notifyIdle() {
+        notifier.notify(
+            title: "Solidtime", subtitle: "Zum Starten hier klicken", body: "Kein Timer läuft – jetzt tracken?",
+            ping: true
+        )
+    }
+
+    private func notifyWarning(_ seconds: Int) {
         notifier.notify(
             title: "Solidtime",
             subtitle: "Zum Stoppen hier klicken",
-            body: "Heute schon \(formatDuration(highest)) Std erfasst, Timer läuft noch",
+            body: "Heute schon \(formatDuration(seconds)) Std erfasst, Timer läuft noch",
             ping: true
         )
-        return true
+    }
+
+    private func notifyUpdate(version: String, url: URL?) {
+        notifier.notify(
+            title: "SolidtimeBar \(version) verfügbar", body: "Zum Öffnen der Release-Seite hier klicken", url: url
+        )
+    }
+
+    /// Vorschau aus den Einstellungen: dieselben Texte wie im Betrieb, mit dem
+    /// laufenden Projekt bzw. Beispieldaten; ohne Zeitfenster- und Schalter-Prüfung.
+    private func preview(_ kind: NotificationPreview) {
+        let now = Date()
+        switch kind {
+        case .running:
+            let project = today?.running.map(projectName(for:)) ?? "Projekt"
+            notifyRunning(project: project, minutes: max(settings.runningReminderMinutes, 15))
+        case .idle:
+            notifyIdle()
+        case .warning(let seconds):
+            notifyWarning(seconds)
+        case .meeting(let moment):
+            let hour: TimeInterval = 3600
+            let (start, end): (Date, Date) = switch moment {
+            case .start:
+                (now.addingTimeInterval(TimeInterval(settings.meetingLeadMinutes * 60)), now.addingTimeInterval(TimeInterval(settings.meetingLeadMinutes * 60) + hour))
+            case .beforeEnd:
+                (now.addingTimeInterval(TimeInterval(settings.meetingBeforeEndMinutes * 60) - hour), now.addingTimeInterval(TimeInterval(settings.meetingBeforeEndMinutes * 60)))
+            case .afterEnd:
+                (now.addingTimeInterval(-TimeInterval(settings.meetingAfterEndMinutes * 60) - hour), now.addingTimeInterval(-TimeInterval(settings.meetingAfterEndMinutes * 60)))
+            }
+            notifyMeeting(MeetingWatcher.Meeting(key: "vorschau", title: "Beispiel-Meeting", start: start, end: end), moment: moment, now: now)
+        case .update:
+            notifyUpdate(version: AppVersion.short ?? "1.0.0", url: nil)
+        }
     }
 
     // MARK: - Panels
@@ -708,8 +776,8 @@ final class AppController: NSObject, NSPopoverDelegate {
 
     /// Arbeitstage und Tagessoll aus den Einstellungen in die Diagramme übernehmen.
     private func applyWorkTime() {
-        history.workDays = settings.workDays
-        history.dailyTarget = settings.dailyTargetSeconds
+        history.workDays = settings.effectiveWorkDays
+        history.targets = settings.targetsByWeekday
     }
 
     /// Zeit je Projekt als Balkensegmente, absteigend; "" = ohne Projekt.

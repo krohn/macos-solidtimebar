@@ -4,6 +4,18 @@ Alle nennenswerten Änderungen an SolidtimeBar. Format nach [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Neu
+
+- **Meetings:** optionale Nachfrage vor und nach dem Ende von Kalender-Terminen, Zeitabstand je 0–30 Min (Standard 5).
+- **Arbeitszeit je Wochentag:** zweite Option neben der Wochenarbeitszeit, z. B. Mo und Mi 6 h, Di und Do frei, Fr 8 h. Soll-Linie je Tag in den Diagrammen.
+- **Vorschau-Knopf** für jede Notification-Art: Nachfragen, Warnungen, Meetings, Update.
+- **Warnungen** sortieren sich automatisch nach Uhrzeit (1 s nach der letzten Änderung).
+
+### Behoben
+
+- Tab „Benachrichtigungen“: doppelte Anführungszeichen und Umbrüche bei den Nachfragen, „Donnerstag“ nicht mehr getrennt.
+- Absturz beim Ändern von Minutenwerten per Pfeil (Benachrichtigungen, Meetings).
+
 ## [2.0.0] - 2026-12-19
 
 Erste öffentliche Version.
