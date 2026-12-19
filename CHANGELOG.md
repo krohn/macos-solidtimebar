@@ -1,0 +1,22 @@
+# Changelog
+
+Alle nennenswerten Änderungen an SolidtimeBar. Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
+
+## [Unreleased]
+
+## [2.0.0] - 2026-12-19
+
+Erste öffentliche Version.
+
+### Neu
+
+- **Einstellungen mit Tabs:** Solidtime, Kunden, Projekte, Arbeitszeit, Benachrichtigungen, Meetings, Allgemein.
+- **Eigene Solidtime-Instanz:** URL und API-Token im Tab „Solidtime“ mit Verbindungstest; das Token liegt im Schlüsselbund.
+- **Offline-Modus:** zeigt den letzten Stand, Start/Stopp offline, Nachsenden bei Verbindung.
+- **Tag/Woche blättern** im Hauptpanel; Kunden und Projekte zeigen den gewählten Zeitraum.
+- **Arbeitszeit:** Arbeitstage, Wochenarbeitszeit, Tagessoll als rote Linie, Balken nach Projekt oder Kunde.
+- **Benachrichtigungen:** Nachfrage-Intervalle, Zeitfenster je Wochentag, mehrere Warnungen.
+- **Meetings (optional):** Nachfrage zu Beginn von Kalender-Terminen.
+- **Kunden und Projekte:** Farben (Solidtime-Palette), MDI-Icons, Dropdown/Sticky/Super-Sticky.
+- **Update-Check** über GitHub-Releases.
+- **Installation per Homebrew:** `brew install --cask krohn/tap/solidtimebar`.
