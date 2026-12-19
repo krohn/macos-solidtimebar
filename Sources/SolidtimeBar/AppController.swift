@@ -731,8 +731,8 @@ final class AppController: NSObject, NSPopoverDelegate {
 
     /// Arbeitstage und Tagessoll aus den Einstellungen in die Diagramme übernehmen.
     private func applyWorkTime() {
-        history.workDays = settings.workDays
-        history.dailyTarget = settings.dailyTargetSeconds
+        history.workDays = settings.effectiveWorkDays
+        history.targets = settings.targetsByWeekday
     }
 
     /// Zeit je Projekt als Balkensegmente, absteigend; "" = ohne Projekt.

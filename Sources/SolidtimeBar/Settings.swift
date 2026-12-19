@@ -30,6 +30,8 @@ final class SettingsStore: ObservableObject {
     ]
     private static let workDaysKey = "workDays"
     private static let weeklyHoursKey = "weeklyHours"
+    private static let perWeekdayKey = "workTimePerWeekday"
+    private static let weekdayHoursKey = "weekdayHours"
     private static let autoUpdateCheckKey = "autoUpdateCheck"
     private static let chartByClientKey = "chartColorByClient"
     private static let runningReminderKey = "runningReminderMinutes"
@@ -100,6 +102,18 @@ final class SettingsStore: ObservableObject {
             // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
             if !(0...80).contains(weeklyHours) { weeklyHours = min(max(weeklyHours, 0), 80) }
             UserDefaults.standard.set(weeklyHours, forKey: Self.weeklyHoursKey)
+            onChange?()
+        }
+    }
+    /// Sollarbeitszeit je Wochentag statt Wochenarbeitszeit ÷ Arbeitstage
+    @Published var workTimePerWeekday: Bool {
+        didSet { UserDefaults.standard.set(workTimePerWeekday, forKey: Self.perWeekdayKey); onChange?() }
+    }
+    /// Sollstunden je Wochentag (`Calendar`-Wochentag, 1 = Sonntag); fehlend oder 0 = frei
+    @Published var weekdayHours: [Int: Double] {
+        didSet {
+            let plist = Dictionary(uniqueKeysWithValues: weekdayHours.map { (String($0.key), $0.value) })
+            UserDefaults.standard.set(plist, forKey: Self.weekdayHoursKey)
             onChange?()
         }
     }
@@ -221,6 +235,15 @@ final class SettingsStore: ObservableObject {
         projectAbbreviations = d.dictionary(forKey: Self.projectAbbreviationsKey) as? [String: String] ?? [:]
         workDays = d.object(forKey: Self.workDaysKey) as? Int ?? 5
         weeklyHours = d.object(forKey: Self.weeklyHoursKey) as? Double ?? 40
+        workTimePerWeekday = d.bool(forKey: Self.perWeekdayKey)
+        if let plist = d.dictionary(forKey: Self.weekdayHoursKey) as? [String: Double] {
+            weekdayHours = Dictionary(uniqueKeysWithValues: plist.compactMap { key, value in Int(key).map { ($0, value) } })
+        } else {
+            // Vorgabe aus der Wochenarbeitszeit: die ersten Arbeitstage ab Montag mit dem Tagessoll
+            let days = d.object(forKey: Self.workDaysKey) as? Int ?? 5
+            let hours = (d.object(forKey: Self.weeklyHoursKey) as? Double ?? 40) / Double(max(days, 1))
+            weekdayHours = Dictionary(uniqueKeysWithValues: [2, 3, 4, 5, 6, 7, 1].prefix(days).map { ($0, hours) })
+        }
         autoUpdateCheck = d.object(forKey: Self.autoUpdateCheckKey) as? Bool ?? true
         chartByClient = d.bool(forKey: Self.chartByClientKey)
         runningReminderMinutes = d.object(forKey: Self.runningReminderKey) as? Int ?? 15
@@ -248,6 +271,18 @@ final class SettingsStore: ObservableObject {
     /// Tagessoll in Sekunden (Wochenarbeitszeit / Arbeitstage)
     var dailyTargetSeconds: Int {
         Int(weeklyHours * 3600) / max(workDays, 1)
+    }
+
+    /// Tagessoll in Sekunden je Wochentag (1 = Sonntag); 0 = keine Soll-Linie
+    var targetsByWeekday: [Int: Int] {
+        Dictionary(uniqueKeysWithValues: (1...7).map { day in
+            (day, workTimePerWeekday ? Int((weekdayHours[day] ?? 0) * 3600) : dailyTargetSeconds)
+        })
+    }
+
+    /// Arbeitstage für den Schnitt: je Wochentag die Tage mit Soll, sonst die eingestellte Zahl
+    var effectiveWorkDays: Int {
+        workTimePerWeekday ? max(weekdayHours.values.filter { $0 > 0 }.count, 1) : workDays
     }
 
     // MARK: Farben und Icons
@@ -586,29 +621,17 @@ private struct WorkTimeTab: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Arbeitstage pro Woche") {
-                    NumberField(
-                        value: Binding(
-                            get: { Double(store.workDays) },
-                            set: { store.workDays = Int($0.rounded()) }
-                        ),
-                        unit: "Tage", range: 1...7, step: 1
-                    )
+                Picker("Sollarbeitszeit", selection: $store.workTimePerWeekday) {
+                    Text("Pro Woche").tag(false)
+                    Text("Je Wochentag").tag(true)
                 }
-                LabeledContent("Wochenarbeitszeit") {
-                    NumberField(value: $store.weeklyHours, unit: "h", range: 0...80, step: 0.5, fraction: 0...2)
-                }
-            } footer: {
-                FooterText("Der Schnitt pro Arbeitstag teilt die Wochensumme durch die Arbeitstage.")
+                .pickerStyle(.segmented)
             }
 
-            Section {
-                LabeledContent("Tagessoll") {
-                    Text(store.weeklyHours > 0 ? "\(formatDuration(store.dailyTargetSeconds)) h" : "–")
-                        .monospacedDigit()
-                }
-            } footer: {
-                FooterText("Wochenarbeitszeit ÷ Arbeitstage. Erscheint als rote Linie in den Diagrammen; 0 h blendet sie aus.")
+            if store.workTimePerWeekday {
+                perWeekday
+            } else {
+                perWeek
             }
 
             Section {
@@ -628,6 +651,63 @@ private struct WorkTimeTab: View {
         .onAppear { history.preload(week: lastWeek) }
     }
 
+    /// Sollstunden je Wochentag; 0 h = frei
+    @ViewBuilder private var perWeekday: some View {
+        Section {
+            ForEach(NotificationsTab.weekdays, id: \.number) { day in
+                LabeledContent(day.label) {
+                    NumberField(
+                        value: Binding(
+                            get: { store.weekdayHours[day.number] ?? 0 },
+                            set: { store.weekdayHours[day.number] = min(max($0, 0), 24) }
+                        ),
+                        unit: "h", range: 0...24, step: 0.5, fraction: 0...2
+                    )
+                }
+            }
+        } footer: {
+            FooterText("0 h = frei. Erscheint je Tag als rote Linie in den Diagrammen. Der Schnitt pro Arbeitstag teilt die Wochensumme durch die Tage mit Soll.")
+        }
+
+        Section {
+            LabeledContent("Wochenarbeitszeit") {
+                Text("\(formatDuration(Int(store.weekdayHours.values.reduce(0, +) * 3600))) h").monospacedDigit()
+            }
+            LabeledContent("Arbeitstage") {
+                Text("\(store.weekdayHours.values.filter { $0 > 0 }.count)").monospacedDigit()
+            }
+        }
+    }
+
+    /// Wochenarbeitszeit gleichmäßig auf die Arbeitstage verteilt
+    @ViewBuilder private var perWeek: some View {
+        Section {
+            LabeledContent("Arbeitstage pro Woche") {
+                NumberField(
+                    value: Binding(
+                        get: { Double(store.workDays) },
+                        set: { store.workDays = Int($0.rounded()) }
+                    ),
+                    unit: "Tage", range: 1...7, step: 1
+                )
+            }
+            LabeledContent("Wochenarbeitszeit") {
+                NumberField(value: $store.weeklyHours, unit: "h", range: 0...80, step: 0.5, fraction: 0...2)
+            }
+        } footer: {
+            FooterText("Der Schnitt pro Arbeitstag teilt die Wochensumme durch die Arbeitstage.")
+        }
+
+        Section {
+            LabeledContent("Tagessoll") {
+                Text(store.weeklyHours > 0 ? "\(formatDuration(store.dailyTargetSeconds)) h" : "–")
+                    .monospacedDigit()
+            }
+        } footer: {
+            FooterText("Wochenarbeitszeit ÷ Arbeitstage. Erscheint als rote Linie in den Diagrammen; 0 h blendet sie aus.")
+        }
+    }
+
     /// Vorwoche als Beispiel; nur wenn dort Zeiten gebucht sind
     @ViewBuilder private var preview: some View {
         if let week = history.weeks[lastWeek] {
@@ -637,7 +717,7 @@ private struct WorkTimeTab: View {
                     Text("Beispiel: Vorwoche").font(.caption).foregroundStyle(.secondary)
                     WeekChart(
                         days: days.map { ($0, history.segments(week[$0] ?? [:])) },
-                        today: history.today, target: store.weeklyHours > 0 ? store.dailyTargetSeconds : 0,
+                        today: history.today, target: { store.targetsByWeekday[isoCalendar.component(.weekday, from: $0)] ?? 0 },
                         onSelect: { _ in }
                     )
                     .frame(width: MenuHeader.width)
@@ -733,7 +813,7 @@ private struct NotificationsTab: View {
     }
 
     /// Wochentage in deutscher Reihenfolge (`Calendar`-Zählung: 1 = Sonntag)
-    private static let weekdays: [(number: Int, label: String)] = [
+    static let weekdays: [(number: Int, label: String)] = [
         (2, "Montag"), (3, "Dienstag"), (4, "Mittwoch"), (5, "Donnerstag"), (6, "Freitag"), (7, "Samstag"), (1, "Sonntag"),
     ]
 

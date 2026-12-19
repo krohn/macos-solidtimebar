@@ -7,6 +7,11 @@ Alle nennenswerten Änderungen an SolidtimeBar. Format nach [Keep a Changelog](h
 ### Neu
 
 - **Meetings:** optionale Nachfrage vor und nach dem Ende von Kalender-Terminen, Zeitabstand je 0–30 Min (Standard 5).
+- **Arbeitszeit je Wochentag:** zweite Option neben der Wochenarbeitszeit, z. B. Mo und Mi 6 h, Di und Do frei, Fr 8 h. Soll-Linie je Tag in den Diagrammen.
+
+### Behoben
+
+- Absturz beim Ändern von Minutenwerten per Pfeil (Benachrichtigungen, Meetings).
 
 ## [2.0.0] - 2026-12-19
 

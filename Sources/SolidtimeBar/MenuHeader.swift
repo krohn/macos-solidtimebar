@@ -20,8 +20,13 @@ final class HistoryModel: ObservableObject {
     @Published private(set) var error: String?
     /// Arbeitstage pro Woche (aus den Einstellungen)
     @Published var workDays = 5
-    /// Tagessoll in Sekunden; 0 = keine Soll-Linie
-    @Published var dailyTarget = 0
+    /// Tagessoll in Sekunden je Wochentag (1 = Sonntag); 0 = keine Soll-Linie
+    @Published var targets: [Int: Int] = [:]
+
+    /// Tagessoll eines Tags in Sekunden
+    func target(_ day: Date) -> Int {
+        targets[isoCalendar.component(.weekday, from: day)] ?? 0
+    }
 
     /// lädt eine Woche (Wochenbeginn) vom Server
     var load: ((Date) async throws -> WeekDays)?
@@ -240,7 +245,7 @@ struct MenuHeader: View {
                 if segments.isEmpty {
                     Text("Keine Zeiten gebucht").font(.caption).foregroundStyle(.tertiary)
                 } else {
-                    DistributionBar(segments: segments, target: history.dailyTarget)
+                    DistributionBar(segments: segments, target: history.target(history.day))
                 }
             } else {
                 loadingIndicator
@@ -249,7 +254,7 @@ struct MenuHeader: View {
             WeekChart(
                 days: history.weekDays.map { ($0, history.segments(history.byProject($0) ?? [:])) },
                 today: history.today,
-                target: history.dailyTarget,
+                target: history.target,
                 onSelect: history.showDay
             )
         } else {
@@ -304,8 +309,8 @@ struct MenuHeader: View {
 struct WeekChart: View {
     let days: [(date: Date, segments: [DistributionBar.Segment])]
     let today: Date
-    /// Tagessoll in Sekunden als rote Linie; 0 = keine
-    let target: Int
+    /// Tagessoll je Tag in Sekunden als rote Linie; 0 = keine
+    let target: (Date) -> Int
     let onSelect: (Date) -> Void
     @State private var hovered: Date?
 
@@ -326,12 +331,16 @@ struct WeekChart: View {
 
     var body: some View {
         // Skala mit Luft über dem Soll, damit die Linie nicht am oberen Rand klebt
-        let scale = CGFloat(max(days.map { total($0.segments) }.max() ?? 0, Self.minScale, target * 9 / 8))
+        let targets = days.map { target($0.date) }
+        let maxTarget = targets.max() ?? 0
+        let scale = CGFloat(max(days.map { total($0.segments) }.max() ?? 0, Self.minScale, maxTarget * 9 / 8))
+        // Wert rechts nur bei einheitlichem Soll; sonst steht er beim Hovern unten
+        let uniform = Set(targets.filter { $0 > 0 }).count == 1 ? maxTarget : 0
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .bottom, spacing: 6) {
                 ForEach(days, id: \.date) { day in
                     VStack(spacing: 3) {
-                        column(day.segments, scale: scale)
+                        column(day.segments, target: target(day.date), scale: scale)
                             .opacity(hovered == nil || hovered == day.date ? 1 : 0.45)
                         Text(Self.weekday.string(from: day.date).replacingOccurrences(of: ".", with: ""))
                             .font(.caption2.weight(day.date == today ? .bold : .regular))
@@ -351,9 +360,9 @@ struct WeekChart: View {
             }
             // Wert der Soll-Linie rechts über der Linie
             .overlay(alignment: .topTrailing) {
-                if target > 0 {
-                    TargetLabel(seconds: target)
-                        .offset(y: Self.height - Self.height * CGFloat(target) / scale - TargetLabel.height - 1)
+                if uniform > 0 {
+                    TargetLabel(seconds: uniform)
+                        .offset(y: Self.height - Self.height * CGFloat(uniform) / scale - TargetLabel.height - 1)
                 }
             }
 
@@ -363,7 +372,9 @@ struct WeekChart: View {
                     HStack {
                         Text(MenuHeader.dayFormatter.string(from: day.date))
                         Spacer()
-                        Text("\(formatDuration(total(day.segments))) h").monospacedDigit().foregroundStyle(.secondary)
+                        let goal = target(day.date)
+                        Text(goal > 0 ? "\(formatDuration(total(day.segments))) / \(formatDuration(goal)) h" : "\(formatDuration(total(day.segments))) h")
+                            .monospacedDigit().foregroundStyle(.secondary)
                     }
                 } else {
                     let worked = days.filter { total($0.segments) > 0 }.count
@@ -376,7 +387,7 @@ struct WeekChart: View {
     }
 
     /// Säule mit Projektsegmenten von unten nach oben auf grauer Spur.
-    private func column(_ segments: [DistributionBar.Segment], scale: CGFloat) -> some View {
+    private func column(_ segments: [DistributionBar.Segment], target: Int, scale: CGFloat) -> some View {
         VStack(spacing: 1) {
             Spacer(minLength: 0)
             ForEach(segments.reversed()) { segment in
