@@ -15,6 +15,19 @@ git remote get-url github >/dev/null 2>&1 || { echo "Fehler: Remote „github“
 git fetch origin main --quiet
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "Fehler: main ≠ origin/main (git pull?)"; exit 1; }
 
+# GitHub lehnt Commits mit privater Adresse ab (GH007). GitLab-Merge-Commits tragen
+# die GitLab-Adresse: vorher auf die noreply-Adresse umschreiben.
+NOREPLY="1763293+krohn@users.noreply.github.com"
+git fetch github main --quiet
+BAD=$(git log --format='%h %ae %ce %s' github/main..HEAD | awk -v n="$NOREPLY" '$2 != n || $3 != n')
+if [ -n "$BAD" ]; then
+    echo "Fehler: Commits ohne Adresse $NOREPLY (GitHub lehnt sie ab):"
+    echo "$BAD"
+    echo "Umschreiben: git filter-branch --env-filter mit Ersetzung über github/main..main,"
+    echo "dann git push --force-with-lease origin main."
+    exit 1
+fi
+
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
 TAG="v$VERSION"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Fehler: Version $VERSION ist nicht X.Y.Z"; exit 1; }
