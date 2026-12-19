@@ -145,7 +145,7 @@ final class SettingsStore: ObservableObject {
             UserDefaults.standard.set(plist, forKey: Self.reminderDaysKey)
         }
     }
-    /// Warnungen bei erreichter Tageszeit (Sekunden), Reihenfolge wie eingegeben
+    /// Warnungen bei erreichter Tageszeit (Sekunden); das Einstellungsfenster sortiert sie aufsteigend
     @Published var warnings: [Int] {
         didSet { UserDefaults.standard.set(warnings, forKey: Self.warningsKey) }
     }
@@ -257,8 +257,8 @@ final class SettingsStore: ObservableObject {
             // Mo–Fr 8:00–18:00
             reminderDays = Dictionary(uniqueKeysWithValues: (2...6).map { ($0, DayWindow(start: 8 * 60, end: 18 * 60)) })
         }
-        warnings = d.array(forKey: Self.warningsKey) as? [Int]
-            ?? [6 * 3600 + 30 * 60, 7 * 3600 + 30 * 60, 7 * 3600 + 42 * 60, 8 * 3600]
+        warnings = (d.array(forKey: Self.warningsKey) as? [Int]
+            ?? [6 * 3600 + 30 * 60, 7 * 3600 + 30 * 60, 7 * 3600 + 42 * 60, 8 * 3600]).sorted()
         meetingReminders = d.bool(forKey: Self.meetingRemindersKey)
         meetingLeadMinutes = d.object(forKey: Self.meetingLeadKey) as? Int ?? 1
         meetingExcludedCalendars = Set(d.stringArray(forKey: Self.meetingExcludedKey) ?? [])
@@ -806,6 +806,13 @@ private struct NotificationsTab: View {
                 Text("Warnungen")
             } footer: {
                 FooterText("Einmal pro Tag und Schwelle, solange ein Timer läuft: „Heute schon 8:00 Std erfasst, Timer läuft noch“. Gilt an allen Tagen und zu jeder Uhrzeit.")
+            }
+            // nach Zeit sortieren, 1 s nach der letzten Änderung: sofort würde die Zeile beim Tippen springen
+            .task(id: store.warnings) {
+                guard store.warnings != store.warnings.sorted() else { return }
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                withAnimation { store.warnings.sort() }
             }
 
         }
