@@ -39,6 +39,10 @@ final class SettingsStore: ObservableObject {
     private static let meetingRemindersKey = "meetingReminders"
     private static let meetingLeadKey = "meetingLeadMinutes"
     private static let meetingExcludedKey = "meetingExcludedCalendars"
+    private static let meetingBeforeEndKey = "meetingBeforeEndReminders"
+    private static let meetingBeforeEndMinutesKey = "meetingBeforeEndMinutes"
+    private static let meetingAfterEndKey = "meetingAfterEndReminders"
+    private static let meetingAfterEndMinutesKey = "meetingAfterEndMinutes"
 
     /// Firmen-IDs ("" = ohne Kunde) in Pill-Reihenfolge
     @Published var favoriteClients: [String] {
@@ -139,6 +143,32 @@ final class SettingsStore: ObservableObject {
             UserDefaults.standard.set(meetingLeadMinutes, forKey: Self.meetingLeadKey)
         }
     }
+    /// vor Meeting-Ende nachfragen, ob der Timer wechseln soll
+    @Published var meetingBeforeEndReminders: Bool {
+        didSet { UserDefaults.standard.set(meetingBeforeEndReminders, forKey: Self.meetingBeforeEndKey) }
+    }
+    /// so viele Minuten vor Meeting-Ende nachfragen (0 = zum Ende)
+    @Published var meetingBeforeEndMinutes: Int {
+        didSet {
+            meetingBeforeEndMinutes = min(max(meetingBeforeEndMinutes, 0), 30)
+            UserDefaults.standard.set(meetingBeforeEndMinutes, forKey: Self.meetingBeforeEndMinutesKey)
+        }
+    }
+    /// nach Meeting-Ende nachfragen, ob der Timer wechseln soll
+    @Published var meetingAfterEndReminders: Bool {
+        didSet { UserDefaults.standard.set(meetingAfterEndReminders, forKey: Self.meetingAfterEndKey) }
+    }
+    /// so viele Minuten nach Meeting-Ende nachfragen (0 = zum Ende)
+    @Published var meetingAfterEndMinutes: Int {
+        didSet {
+            meetingAfterEndMinutes = min(max(meetingAfterEndMinutes, 0), 30)
+            UserDefaults.standard.set(meetingAfterEndMinutes, forKey: Self.meetingAfterEndMinutesKey)
+        }
+    }
+    /// irgendeine Meeting-Nachfrage aktiv (Kalenderzugriff nötig)
+    var anyMeetingReminder: Bool {
+        meetingReminders || meetingBeforeEndReminders || meetingAfterEndReminders
+    }
     /// abgewählte Kalender (`calendarIdentifier`); neue Kalender zählen automatisch mit
     @Published var meetingExcludedCalendars: Set<String> {
         didSet { UserDefaults.standard.set(Array(meetingExcludedCalendars), forKey: Self.meetingExcludedKey) }
@@ -202,6 +232,10 @@ final class SettingsStore: ObservableObject {
         meetingReminders = d.bool(forKey: Self.meetingRemindersKey)
         meetingLeadMinutes = d.object(forKey: Self.meetingLeadKey) as? Int ?? 1
         meetingExcludedCalendars = Set(d.stringArray(forKey: Self.meetingExcludedKey) ?? [])
+        meetingBeforeEndReminders = d.bool(forKey: Self.meetingBeforeEndKey)
+        meetingBeforeEndMinutes = d.object(forKey: Self.meetingBeforeEndMinutesKey) as? Int ?? 5
+        meetingAfterEndReminders = d.bool(forKey: Self.meetingAfterEndKey)
+        meetingAfterEndMinutes = d.object(forKey: Self.meetingAfterEndMinutesKey) as? Int ?? 5
     }
 
     /// Tagessoll in Sekunden (Wochenarbeitszeit / Arbeitstage)
@@ -719,22 +753,52 @@ private struct NotificationsTab: View {
     }
 }
 
-/// Nachfrage zu Beginn von Kalender-Terminen: Zugriff, Vorlauf, Kalenderauswahl.
+/// Nachfrage zu Beginn und Ende von Kalender-Terminen: Zugriff, Zeitabstände, Kalenderauswahl.
 private struct MeetingsTab: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var meetings: MeetingWatcher
 
+    /// Schalter, der beim Einschalten den Kalenderzugriff anfragt
+    private func toggle(_ title: String, _ value: ReferenceWritableKeyPath<SettingsStore, Bool>) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { store[keyPath: value] },
+            set: { on in
+                store[keyPath: value] = on
+                if on && !meetings.authorized { Task { await meetings.requestAccess() } }
+            }
+        ))
+    }
+
+    /// Minutenfeld 0–30
+    private func minutes(_ title: String, _ value: ReferenceWritableKeyPath<SettingsStore, Int>) -> some View {
+        LabeledContent(title) {
+            NumberField(value: Binding(get: { Double(store[keyPath: value]) }, set: { store[keyPath: value] = Int($0.rounded()) }), unit: "Min", range: 0...30, step: 1)
+        }
+    }
+
     var body: some View {
         Form {
             Section {
-                Toggle("Bei Meeting-Beginn nachfragen", isOn: Binding(
-                    get: { store.meetingReminders },
-                    set: { on in
-                        store.meetingReminders = on
-                        if on && !meetings.authorized { Task { await meetings.requestAccess() } }
-                    }
-                ))
-                if store.meetingReminders {
+                toggle("Bei Meeting-Beginn nachfragen", \.meetingReminders)
+                if store.meetingReminders && meetings.authorized {
+                    minutes("Vor Beginn", \.meetingLeadMinutes)
+                }
+                toggle("Vor Meeting-Ende nachfragen", \.meetingBeforeEndReminders)
+                if store.meetingBeforeEndReminders && meetings.authorized {
+                    minutes("Vor Ende", \.meetingBeforeEndMinutes)
+                }
+                toggle("Nach Meeting-Ende nachfragen", \.meetingAfterEndReminders)
+                if store.meetingAfterEndReminders && meetings.authorized {
+                    minutes("Nach Ende", \.meetingAfterEndMinutes)
+                }
+            } header: {
+                Text("Meetings")
+            } footer: {
+                FooterText("Notification mit Ton „Meeting … – Task wechseln?“: Klick öffnet das Hauptpanel, der Knopf stoppt den laufenden Timer. Ganztägige, abgesagte und abgelehnte Termine zählen nicht. Gilt an allen Tagen.")
+            }
+
+            if store.anyMeetingReminder {
+                Section("Kalender") {
                     if meetings.denied {
                         HStack {
                             Label("Kein Zugriff auf den Kalender", systemImage: "exclamationmark.triangle.fill")
@@ -747,9 +811,6 @@ private struct MeetingsTab: View {
                     } else if !meetings.authorized {
                         Button("Zugriff auf Kalender erlauben …") { Task { await meetings.requestAccess() } }
                     } else {
-                        LabeledContent("Vor Beginn") {
-                            NumberField(value: Binding(get: { Double(store.meetingLeadMinutes) }, set: { store.meetingLeadMinutes = Int($0.rounded()) }), unit: "Min", range: 0...30, step: 1)
-                        }
                         ForEach(meetings.calendars) { cal in
                             Toggle(isOn: Binding(
                                 get: { !store.meetingExcludedCalendars.contains(cal.id) },
@@ -766,12 +827,7 @@ private struct MeetingsTab: View {
                         }
                     }
                 }
-            } header: {
-                Text("Meetings")
-            } footer: {
-                FooterText("Notification mit Ton „Meeting … beginnt – Task wechseln?“: Klick öffnet das Hauptpanel, der Knopf stoppt den laufenden Timer. Ganztägige, abgesagte und abgelehnte Termine zählen nicht. Gilt an allen Tagen.")
             }
-
         }
         .formStyle(.grouped)
     }

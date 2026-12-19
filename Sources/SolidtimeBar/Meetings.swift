@@ -12,11 +12,22 @@ final class MeetingWatcher: ObservableObject {
         let color: CGColor?
     }
 
+    /// Zeitpunkt der Nachfrage relativ zum Meeting
+    enum Moment: String {
+        /// `offset` Sekunden vor Beginn
+        case start
+        /// `offset` Sekunden vor Ende
+        case beforeEnd
+        /// `offset` Sekunden nach Ende
+        case afterEnd
+    }
+
     struct Meeting: Equatable {
         /// eindeutig je Vorkommen (Serientermine teilen sich die `eventIdentifier`)
         let key: String
         let title: String
         let start: Date
+        let end: Date
     }
 
     private let store = EKEventStore()
@@ -56,22 +67,39 @@ final class MeetingWatcher: ObservableObject {
             .sorted { ($0.source, $0.title) < ($1.source, $1.title) }
     }
 
-    /// Meetings, deren Nachfrage jetzt fällig ist: Beginn in höchstens `lead` Sekunden
-    /// und nicht länger als 5 Min her (z. B. nach dem Aufwachen). Jedes nur einmal.
-    func due(now: Date, lead: TimeInterval, excluded: Set<String>) -> [Meeting] {
+    /// Meetings, deren Nachfrage zu `moment` jetzt fällig ist: Auslösezeit erreicht
+    /// und nicht länger als 5 Min her (z. B. nach dem Aufwachen). Je Moment nur einmal.
+    func due(now: Date, moment: Moment, offset: TimeInterval, excluded: Set<String>) -> [Meeting] {
         guard authorized else { return [] }
         let cals = store.calendars(for: .event).filter { !excluded.contains($0.calendarIdentifier) }
         guard !cals.isEmpty else { return [] }
+        // Suchfenster großzügig: liefert alle Termine, die es überlappen (auch lange)
         let predicate = store.predicateForEvents(
-            withStart: now.addingTimeInterval(-300), end: now.addingTimeInterval(lead + 1), calendars: cals
+            withStart: now.addingTimeInterval(-300 - offset), end: now.addingTimeInterval(offset + 1), calendars: cals
         )
         let meetings = store.events(matching: predicate)
-            .filter { isMeeting($0) && $0.startDate.timeIntervalSince(now) <= lead && $0.startDate >= now.addingTimeInterval(-300) }
-            .map { Meeting(key: "\($0.calendarItemIdentifier)|\($0.startDate.timeIntervalSince1970)", title: $0.title ?? "Termin", start: $0.startDate) }
+            .filter(isMeeting)
+            .filter { Self.isDue(moment: moment, start: $0.startDate, end: $0.endDate, offset: offset, now: now) }
+            .map {
+                Meeting(
+                    key: "\(moment.rawValue)|\($0.calendarItemIdentifier)|\($0.startDate.timeIntervalSince1970)",
+                    title: $0.title ?? "Termin", start: $0.startDate, end: $0.endDate
+                )
+            }
             .filter { !fired.contains($0.key) }
             .sorted { $0.start < $1.start }
         fired.formUnion(meetings.map(\.key))
         return meetings
+    }
+
+    /// Auslösezeit erreicht und höchstens 5 Min her.
+    nonisolated static func isDue(moment: Moment, start: Date, end: Date, offset: TimeInterval, now: Date) -> Bool {
+        let trigger = switch moment {
+        case .start: start.addingTimeInterval(-offset)
+        case .beforeEnd: end.addingTimeInterval(-offset)
+        case .afterEnd: end.addingTimeInterval(offset)
+        }
+        return trigger <= now && trigger >= now.addingTimeInterval(-300)
     }
 
     /// Ganztägige, abgesagte und selbst abgelehnte Termine zählen nicht.

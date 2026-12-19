@@ -158,23 +158,46 @@ final class AppController: NSObject, NSPopoverDelegate {
         }
     }
 
-    /// Fragt zu Beginn eines Kalender-Termins nach, ob der Timer wechseln soll.
+    /// Fragt zu Beginn, vor und nach dem Ende von Kalender-Terminen nach, ob der Timer wechseln soll.
     private func checkMeetings() {
-        guard settings.meetingReminders else { return }
-        let due = meetings.due(
-            now: Date(), lead: TimeInterval(settings.meetingLeadMinutes * 60),
-            excluded: settings.meetingExcludedCalendars
+        let now = Date()
+        let moments: [(MeetingWatcher.Moment, Bool, Int)] = [
+            (.start, settings.meetingReminders, settings.meetingLeadMinutes),
+            (.beforeEnd, settings.meetingBeforeEndReminders, settings.meetingBeforeEndMinutes),
+            (.afterEnd, settings.meetingAfterEndReminders, settings.meetingAfterEndMinutes),
+        ]
+        for (moment, enabled, minutes) in moments where enabled {
+            let due = meetings.due(
+                now: now, moment: moment, offset: TimeInterval(minutes * 60),
+                excluded: settings.meetingExcludedCalendars
+            )
+            // mehrere gleichzeitig: eine Notification fürs erste
+            guard let meeting = due.first else { continue }
+            notifyMeeting(meeting, moment: moment, now: now)
+        }
+    }
+
+    private func notifyMeeting(_ meeting: MeetingWatcher.Meeting, moment: MeetingWatcher.Moment, now: Date) {
+        let start = meeting.start.formatted(date: .omitted, time: .shortened)
+        let end = meeting.end.formatted(date: .omitted, time: .shortened)
+        let running = today?.running.map { "„\(projectName(for: $0))“" }
+        let (subtitle, body): (String, String) = switch moment {
+        case .start: (
+            meeting.start > now ? "Beginnt um \(start)" : "Hat um \(start) begonnen",
+            running.map { "\($0) läuft – Task wechseln?" } ?? "Kein Timer läuft – Task starten?"
         )
-        // mehrere gleichzeitig: eine Notification fürs erste
-        guard let meeting = due.first else { return }
-        let time = meeting.start.formatted(date: .omitted, time: .shortened)
-        let running = today?.running
+        case .beforeEnd: (
+            meeting.end > now ? "Endet um \(end)" : "Hat um \(end) geendet",
+            running.map { "\($0) läuft – gleich Task wechseln?" } ?? "Kein Timer läuft – Meeting noch erfassen?"
+        )
+        case .afterEnd: (
+            "Hat um \(end) geendet",
+            running.map { "\($0) läuft noch – Task wechseln?" } ?? "Kein Timer läuft – nächsten Task starten?"
+        )
+        }
         notifier.notify(
-            title: "Meeting: \(meeting.title)",
-            subtitle: meeting.start > Date() ? "Beginnt um \(time)" : "Hat um \(time) begonnen",
-            body: running.map { "„\(projectName(for: $0))“ läuft – Task wechseln?" } ?? "Kein Timer läuft – Task starten?",
-            ping: true,
-            category: running == nil ? nil : Notifier.stopCategory
+            title: "Meeting: \(meeting.title)", subtitle: subtitle, body: body,
+            ping: true, category: running == nil ? nil : Notifier.stopCategory
         )
     }
 

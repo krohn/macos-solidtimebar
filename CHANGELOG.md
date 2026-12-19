@@ -4,6 +4,10 @@ Alle nennenswerten Änderungen an SolidtimeBar. Format nach [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Neu
+
+- **Meetings:** optionale Nachfrage vor und nach dem Ende von Kalender-Terminen, Zeitabstand je 0–30 Min (Standard 5).
+
 ## [2.0.0] - 2026-12-19
 
 Erste öffentliche Version.
