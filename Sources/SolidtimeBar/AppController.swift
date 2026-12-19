@@ -649,8 +649,6 @@ final class AppController: NSObject, NSPopoverDelegate {
             }
             let meeting = MeetingWatcher.Meeting(key: "vorschau", title: "Beispiel-Meeting", start: start, end: start + hour)
             notifyMeeting(meeting, moment: moment, now: now)
-        case .update:
-            notifyUpdate(version: AppVersion.short ?? "1.0.0", url: nil)
         }
     }
 

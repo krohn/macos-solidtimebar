@@ -4,6 +4,12 @@ Alle nennenswerten Änderungen an SolidtimeBar. Format nach [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-19
+
+### Geändert
+
+- Tab „Allgemein“: Knopf „Vorschau“ beim Update-Check entfernt.
+
 ## [2.2.0] - 2026-12-19
 
 ### Neu

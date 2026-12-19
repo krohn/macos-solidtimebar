@@ -998,7 +998,7 @@ private struct MeetingsTab: View {
 
 /// Notification-Arten mit Vorschau-Knopf in den Einstellungen
 enum NotificationPreview {
-    case running, idle, update
+    case running, idle
     /// Warnung bei dieser Tageszeit (Sekunden)
     case warning(Int)
     case meeting(MeetingWatcher.Moment)
@@ -1102,7 +1102,6 @@ private struct GeneralTab: View {
                         updateStatus
                         Button("Jetzt prüfen") { Task { await updates.check() } }
                             .disabled(updates.state == .checking)
-                        PreviewButton { store.preview?(.update) }
                     }
                 }
                 LabeledContent("Quellcode und Releases") {

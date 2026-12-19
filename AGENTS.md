@@ -21,7 +21,7 @@ Native macOS-Menubar-App (Swift, AppKit + SwiftUI), die die heutige Arbeitszeit 
   - Meetings: Nachfragen zu Beginn, vor und nach dem Ende
   - Allgemein: Autostart, Update-Check, Einstellungen exportieren/importieren (JSON, ohne Zugangsdaten)
 
-  Jede Notification-Art hat einen Knopf „Vorschau“. Gespeichert wird lokal in `UserDefaults`, das Token im Schlüsselbund.
+  Nachfragen, Warnungen und Meeting-Nachfragen haben je einen Knopf „Vorschau“. Gespeichert wird lokal in `UserDefaults`, das Token im Schlüsselbund.
 
 macOS ≥ 14.
 
