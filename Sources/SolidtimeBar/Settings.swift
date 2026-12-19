@@ -211,6 +211,8 @@ final class SettingsStore: ObservableObject {
 
     /// Pill und Dropdown neu aufbauen
     var onChange: (() -> Void)?
+    /// Notification zur Probe zeigen (setzt der AppController)
+    var preview: ((NotificationPreview) -> Void)?
     /// Projektfarbe in Solidtime speichern und Projekte neu laden (setzt der AppController)
     var saveProjectColor: ((Project, String) async throws -> Void)?
 
@@ -740,14 +742,20 @@ private struct NotificationsTab: View {
         Form {
             Section {
                 LabeledContent {
-                    NumberField(value: minutes(\.runningReminderMinutes), unit: "Min", range: 0...480, step: 5)
+                    HStack(spacing: 8) {
+                        NumberField(value: minutes(\.runningReminderMinutes), unit: "Min", range: 0...480, step: 5)
+                        PreviewButton { store.preview?(.running) }
+                    }
                 } label: {
                     // zweiter Text = Untertitel in eigener Zeile (Form-Stil), bricht sauber um
                     Text("Timer läuft")
                     Text("„") + Text("Projekt").italic() + Text(" läuft seit \(store.runningReminderMinutes) Min – noch aktuell?“")
                 }
                 LabeledContent {
-                    NumberField(value: minutes(\.idleReminderMinutes), unit: "Min", range: 0...480, step: 5)
+                    HStack(spacing: 8) {
+                        NumberField(value: minutes(\.idleReminderMinutes), unit: "Min", range: 0...480, step: 5)
+                        PreviewButton { store.preview?(.idle) }
+                    }
                 } label: {
                     Text("Kein Timer läuft")
                     Text("„Kein Timer läuft – jetzt tracken?“")
@@ -795,6 +803,7 @@ private struct NotificationsTab: View {
                         ))
                         Text("Std erfasst").foregroundStyle(.secondary)
                         Spacer()
+                        PreviewButton { store.preview?(.warning(store.warnings[i])) }
                         Button {
                             store.warnings.remove(at: i)
                         } label: {
@@ -857,15 +866,24 @@ private struct MeetingsTab: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var meetings: MeetingWatcher
 
-    /// Schalter, der beim Einschalten den Kalenderzugriff anfragt
-    private func toggle(_ title: String, _ value: ReferenceWritableKeyPath<SettingsStore, Bool>) -> some View {
-        Toggle(title, isOn: Binding(
-            get: { store[keyPath: value] },
-            set: { on in
-                store[keyPath: value] = on
-                if on && !meetings.authorized { Task { await meetings.requestAccess() } }
+    /// Schalter, der beim Einschalten den Kalenderzugriff anfragt; davor der Vorschau-Knopf
+    private func toggle(
+        _ title: String, _ value: ReferenceWritableKeyPath<SettingsStore, Bool>, preview: MeetingWatcher.Moment
+    ) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                PreviewButton { store.preview?(.meeting(preview)) }
+                Toggle(title, isOn: Binding(
+                    get: { store[keyPath: value] },
+                    set: { on in
+                        store[keyPath: value] = on
+                        if on && !meetings.authorized { Task { await meetings.requestAccess() } }
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
             }
-        ))
+        }
     }
 
     /// Minutenfeld 0–30
@@ -878,15 +896,15 @@ private struct MeetingsTab: View {
     var body: some View {
         Form {
             Section {
-                toggle("Bei Meeting-Beginn nachfragen", \.meetingReminders)
+                toggle("Bei Meeting-Beginn nachfragen", \.meetingReminders, preview: .start)
                 if store.meetingReminders && meetings.authorized {
                     minutes("Vor Beginn", \.meetingLeadMinutes)
                 }
-                toggle("Vor Meeting-Ende nachfragen", \.meetingBeforeEndReminders)
+                toggle("Vor Meeting-Ende nachfragen", \.meetingBeforeEndReminders, preview: .beforeEnd)
                 if store.meetingBeforeEndReminders && meetings.authorized {
                     minutes("Vor Ende", \.meetingBeforeEndMinutes)
                 }
-                toggle("Nach Meeting-Ende nachfragen", \.meetingAfterEndReminders)
+                toggle("Nach Meeting-Ende nachfragen", \.meetingAfterEndReminders, preview: .afterEnd)
                 if store.meetingAfterEndReminders && meetings.authorized {
                     minutes("Nach Ende", \.meetingAfterEndMinutes)
                 }
@@ -929,6 +947,25 @@ private struct MeetingsTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Notification-Arten mit Vorschau-Knopf in den Einstellungen
+enum NotificationPreview {
+    case running, idle, update
+    /// Warnung bei dieser Tageszeit (Sekunden)
+    case warning(Int)
+    case meeting(MeetingWatcher.Moment)
+}
+
+/// Zeigt die zugehörige Notification sofort zur Probe.
+private struct PreviewButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("Vorschau", action: action)
+            .controlSize(.small)
+            .help("Notification jetzt zur Probe zeigen")
     }
 }
 
@@ -997,6 +1034,7 @@ private struct GeneralTab: View {
                         updateStatus
                         Button("Jetzt prüfen") { Task { await updates.check() } }
                             .disabled(updates.state == .checking)
+                        PreviewButton { store.preview?(.update) }
                     }
                 }
                 LabeledContent("Quellcode und Releases") {
