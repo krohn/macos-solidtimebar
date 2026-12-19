@@ -12,6 +12,7 @@ Alle nennenswerten Änderungen an SolidtimeBar. Format nach [Keep a Changelog](h
 
 ### Behoben
 
+- Tab „Benachrichtigungen“: doppelte Anführungszeichen und Umbrüche bei den Nachfragen, „Donnerstag“ nicht mehr getrennt.
 - Absturz beim Ändern von Minutenwerten per Pfeil (Benachrichtigungen, Meetings).
 
 ## [2.0.0] - 2026-12-19

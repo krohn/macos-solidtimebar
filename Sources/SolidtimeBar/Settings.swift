@@ -742,12 +742,15 @@ private struct NotificationsTab: View {
                 LabeledContent {
                     NumberField(value: minutes(\.runningReminderMinutes), unit: "Min", range: 0...480, step: 5)
                 } label: {
-                    Text("Timer läuft ") + Text("(„„Projekt“ läuft seit \(store.runningReminderMinutes) Min – noch aktuell?“)").foregroundStyle(.secondary)
+                    // zweiter Text = Untertitel in eigener Zeile (Form-Stil), bricht sauber um
+                    Text("Timer läuft")
+                    Text("„") + Text("Projekt").italic() + Text(" läuft seit \(store.runningReminderMinutes) Min – noch aktuell?“")
                 }
                 LabeledContent {
                     NumberField(value: minutes(\.idleReminderMinutes), unit: "Min", range: 0...480, step: 5)
                 } label: {
-                    Text("Kein Timer läuft ") + Text("(„Kein Timer läuft – jetzt tracken?“)").foregroundStyle(.secondary)
+                    Text("Kein Timer läuft")
+                    Text("„Kein Timer läuft – jetzt tracken?“")
                 }
             } header: {
                 Text("Nachfragen")
@@ -759,6 +762,8 @@ private struct NotificationsTab: View {
                 ForEach(Self.weekdays, id: \.number) { day in
                     let window = store.reminderDays[day.number]
                     HStack(spacing: 6) {
+                        // Name mit fester Breite statt Toggle-Label: sonst bricht „Donnerstag“ um
+                        Text(day.label).lineLimit(1).frame(width: 90, alignment: .leading)
                         Toggle(day.label, isOn: Binding(
                             get: { window != nil },
                             set: { on in
@@ -766,7 +771,7 @@ private struct NotificationsTab: View {
                                     ? Self.lastWindow(store.reminderDays) : nil
                             }
                         ))
-                        .frame(width: 110, alignment: .leading)
+                        .labelsHidden()
                         Spacer()
                         Text("von").foregroundStyle(.secondary)
                         TimeOfDayPicker(seconds: edge(day.number, \.start))
