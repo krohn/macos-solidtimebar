@@ -23,6 +23,9 @@
 	<!-- Menubar-only: kein Dock-Icon, kein App-Menü in der Menüleiste -->
 	<key>LSUIElement</key>
 	<true/>
+	<!-- Meeting-Nachfragen (optional, in den Einstellungen) -->
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>SolidtimeBar fragt zu Beginn deiner Meetings, ob der Timer gewechselt werden soll.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© Karsten Krohn</string>
 </dict>

@@ -2,10 +2,15 @@ import AppKit
 import UserNotifications
 
 /// macOS-Notifications über das UserNotifications-Framework. Ein Klick auf die
-/// Notification öffnet das Menubar-Menü (`onClick`).
+/// Notification öffnet ihren Link, ohne Link das Menubar-Menü (`onClick`).
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onClick: (() -> Void)?
+    /// Knopf „Timer stoppen“ in einer Notification mit `category: Notifier.stopCategory`
+    var onStop: (() -> Void)?
+
+    static let stopCategory = "stop"
+    private static let stopAction = "stop"
 
     /// Ohne Bundle-ID (z. B. `swift run`) gibt es kein Notification Center –
     /// dann nur auf stdout loggen.
@@ -16,10 +21,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         super.init()
         center?.delegate = self
         center?.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        center?.setNotificationCategories([
+            UNNotificationCategory(
+                identifier: Self.stopCategory,
+                actions: [UNNotificationAction(identifier: Self.stopAction, title: "Timer stoppen")],
+                intentIdentifiers: []
+            ),
+        ])
     }
 
     /// Zeigt eine Notification; `ping` spielt zusätzlich den „Ping“-Ton.
-    func notify(title: String, subtitle: String? = nil, body: String, ping: Bool = false) {
+    /// `category`: z. B. `stopCategory` für den Knopf „Timer stoppen“.
+    func notify(
+        title: String, subtitle: String? = nil, body: String, ping: Bool = false, url: URL? = nil,
+        category: String? = nil
+    ) {
         if ping { NSSound(named: "Ping")?.play() }
         guard let center else {
             print("[Notification] \(title): \(body)")
@@ -29,6 +45,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.title = title
         if let subtitle { content.subtitle = subtitle }
         content.body = body
+        if let url { content.userInfo = ["url": url.absoluteString] }
+        if let category { content.categoryIdentifier = category }
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
@@ -42,6 +60,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        await MainActor.run { onClick?() }
+        let link = (response.notification.request.content.userInfo["url"] as? String).flatMap(URL.init(string:))
+        let action = response.actionIdentifier
+        await MainActor.run {
+            if action == Self.stopAction {
+                onStop?()
+            } else if action == UNNotificationDefaultActionIdentifier {
+                if let link { NSWorkspace.shared.open(link) } else { onClick?() }
+            }
+        }
     }
 }

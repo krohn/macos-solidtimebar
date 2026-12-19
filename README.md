@@ -4,19 +4,31 @@ Native macOS-Menubar-App (Swift/AppKit), die die heute getrackte Arbeitszeit aus
 
 - Pill in der Menubar: Tagessumme als farbiges Segment (grün < 6:30, gelb < 7:30, sonst rot); bei laufendem Timer davor Punkt in Projektfarbe, Projektname und Zeit des Projekts heute
 - Menü mit Tages-/Wochensumme, Balken mit der Verteilung der heutigen Zeit auf Projekte und allen aktiven Projekten (nach Kunde gruppiert) – Klick startet/wechselt/stoppt den Timer
-- Erinnerungen per Notification: alle 15 Min Laufzeit, im Leerlauf, und Feierabend-Nachfragen ab 6:30 / 7:30 / 7:42 / 8:00
+- Nachfragen per Notification (Intervalle und Zeitfenster je Wochentag einstellbar), Warnungen bei erreichter Tageszeit, optional zu Beginn von Kalender-Terminen
+- Offline-Modus: zeigt den letzten Stand und sendet Start/Stopp später nach
 
-## Voraussetzungen
+## Installieren
 
-macOS 14+, Xcode bzw. Command Line Tools (Swift 6).
-
-## Einrichten
+macOS 14+ auf Apple Silicon.
 
 ```bash
-cp env.example .env   # SOLIDTIME_URL und SOLIDTIME_TOKEN eintragen
+brew tap krohn/tap
+brew trust krohn/tap
+brew install --cask solidtimebar
+```
+
+Die App ist nicht notarisiert: Beim ersten Start einmal unter Systemeinstellungen › Datenschutz & Sicherheit „Trotzdem öffnen“ wählen.
+
+## Selbst bauen
+
+Xcode bzw. Command Line Tools (Swift 6).
+
+```bash
 ./build_app.sh        # baut, installiert nach /Applications und startet
 ```
 
-Token später ändern ohne Neu-Bauen: `~/.config/solidtimebar/.env` anlegen.
+## Einrichten
+
+Beim ersten Start in der Pill auf `setup` klicken und im Tab „Solidtime“ URL und API-Token der eigenen Instanz eintragen, „Verbindung testen“, „Speichern“. Das Token liegt im macOS-Schlüsselbund.
 
 Autostart: im Menü „Beim Anmelden starten“ anhaken.

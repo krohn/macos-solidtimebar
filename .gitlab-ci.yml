@@ -1,0 +1,36 @@
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+stages:
+  - build
+  - release
+
+# Braucht einen macOS-Shell-Runner mit Swift (Xcode bzw. Command Line Tools) und Homebrew, Tag "macos".
+default:
+  tags:
+    - macos
+  interruptible: true
+
+build:
+  stage: build
+  variables:
+    GIT_DEPTH: "1"
+  script:
+    - swift build -c release
+
+release:
+  stage: release
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  interruptible: false
+  variables:
+    # volle Historie: die Build-Nummer ist die Anzahl der Commits
+    GIT_DEPTH: "0"
+  script:
+    - command -v gh || brew install gh
+    - ./scripts/publish-release.sh
