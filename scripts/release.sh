@@ -1,7 +1,8 @@
 #!/bin/bash
-# Taggt die Version aus Resources/Info.plist und pusht den Tag.
-# Die GitLab-CI baut daraufhin das DMG, veröffentlicht das GitHub-Release
-# und aktualisiert den Cask im Homebrew-Tap (scripts/publish-release.sh).
+# Taggt die Version aus Resources/Info.plist, pusht main und den Tag nach GitHub
+# (Remote „github“) und danach den Tag nach GitLab (origin). Die GitLab-CI baut
+# daraufhin das DMG, veröffentlicht das GitHub-Release und aktualisiert den Cask
+# im Homebrew-Tap (scripts/publish-release.sh).
 #
 # Vorher: CFBundleShortVersionString in Resources/Info.plist und CHANGELOG.md
 # per Merge-Request auf main bringen.
@@ -10,6 +11,7 @@ cd "$(dirname "$0")/.."
 
 [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || { echo "Fehler: nicht auf main"; exit 1; }
 git diff --quiet && git diff --cached --quiet || { echo "Fehler: uncommittete Änderungen"; exit 1; }
+git remote get-url github >/dev/null 2>&1 || { echo "Fehler: Remote „github“ fehlt (git remote add github https://github.com/krohn/macos-solidtimebar.git)"; exit 1; }
 git fetch origin main --quiet
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "Fehler: main ≠ origin/main (git pull?)"; exit 1; }
 
@@ -22,5 +24,7 @@ if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git ls-remote --tags
 fi
 
 git tag "$TAG"
+# zuerst GitHub: das Release in der CI braucht dort Commit und Tag
+git push github main "$TAG"
 git push origin "$TAG"
 echo "Fertig. Die GitLab-CI veröffentlicht jetzt $TAG auf GitHub und im Tap."

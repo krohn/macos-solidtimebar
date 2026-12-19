@@ -33,8 +33,8 @@ NOTES=$(awk -v heading="## [${VERSION}]" '
   found { print }
 ' CHANGELOG.md)
 
-# Der Push-Mirror hat main schon auf GitHub; fehlt der Tag dort noch, legt GitHub ihn auf demselben Commit an
-gh release create "$TAG" "dist/$DMG" --repo "$GITHUB_REPO" --target "$CI_COMMIT_SHA" --title "$TAG" --notes "$NOTES"
+# main und Tag hat scripts/release.sh schon nach GitHub gepusht
+gh release create "$TAG" "dist/$DMG" --repo "$GITHUB_REPO" --verify-tag --title "$TAG" --notes "$NOTES"
 echo "Veröffentlicht: https://github.com/${GITHUB_REPO}/releases/tag/${TAG}"
 
 # Cask im Tap: Vorlage mit Version und Prüfsumme
