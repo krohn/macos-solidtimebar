@@ -4,6 +4,8 @@ Alle nennenswerten Änderungen an SolidtimeBar. Format nach [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-19
+
 ### Sicherheit
 
 - Unverschlüsseltes `http://` nur noch für localhost: Sonst ginge das API-Token im Klartext übers Netz.
