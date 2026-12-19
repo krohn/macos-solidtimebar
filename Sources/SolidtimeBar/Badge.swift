@@ -37,41 +37,31 @@ enum WorkStatus: Int, Comparable {
     static func < (a: WorkStatus, b: WorkStatus) -> Bool { a.rawValue < b.rawValue }
 }
 
-/// Form vor Projektnamen: pro Kunde wählbares SF Symbol, gefüllt in Projektfarbe.
-enum ProjectIcon {
-    static let fallback = "circle.fill"
-    /// Vorschläge: gefüllt, schlicht und auch bei 10 pt klar unterscheidbar
-    static let choices = [
-        "circle.fill", "square.fill", "triangle.fill", "diamond.fill", "hexagon.fill", "star.fill",
-        "heart.fill", "bolt.fill", "leaf.fill", "flag.fill", "shield.fill", "moon.fill",
-    ]
-
-    /// Symbol in `color`, mittig in ein Quadrat der Kantenlänge `size` eingepasst.
-    static func image(_ symbol: String?, color: NSColor, size: CGFloat) -> NSImage {
-        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .bold)
-            .applying(.init(paletteColors: [color]))
-        let base = NSImage(systemSymbolName: symbol ?? fallback, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            guard let base else { return false }
-            // seitenverhältnistreu einpassen
-            let scale = min(rect.width / base.size.width, rect.height / base.size.height)
-            let s = NSSize(width: base.size.width * scale, height: base.size.height * scale)
-            base.draw(in: NSRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height))
-            return true
-        }
-        image.isTemplate = false
-        return image
-    }
-}
-
 /// Sekunden als `h:mm`.
 func formatDuration(_ seconds: Int) -> String {
     let s = max(seconds, 0)
     return String(format: "%d:%02d", s / 3600, (s % 3600) / 60)
 }
 
+/// Eingabe wie „#A1b2C3“, „a1b2c3“ oder „ #a1b2c3 “ als `#a1b2c3`; sonst nil.
+func normalizedHex(_ input: String) -> String? {
+    var s = input.trimmingCharacters(in: .whitespaces).lowercased()
+    if s.hasPrefix("#") { s.removeFirst() }
+    guard s.count == 6, s.allSatisfy(\.isHexDigit) else { return nil }
+    return "#" + s
+}
+
 extension NSColor {
+    /// `#rrggbb` der Farbe (sRGB)
+    var hexString: String {
+        let c = usingColorSpace(.sRGB) ?? self
+        return String(
+            format: "#%02x%02x%02x",
+            Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()),
+            Int((c.blueComponent * 255).rounded())
+        )
+    }
+
     /// Farbe aus `#rrggbb` (Solidtime-Projektfarben); nil bei ungültigem Wert.
     convenience init?(hex: String?) {
         guard let hex, hex.hasPrefix("#"), hex.count == 7, let v = Int(hex.dropFirst(), radix: 16) else { return nil }
@@ -85,27 +75,31 @@ extension NSColor {
 }
 
 /// Rendert die Menubar-Pill: dunkle Kapsel, links die Tagessumme als Segment in
-/// Statusfarbe, dahinter die Chips (laufender Task, Favoriten) mit Punkt in
-/// Projektfarbe, Projektname und heutiger Zeit des Projekts.
+/// Statusfarbe, dahinter die Chips (Timer ohne Projekt, Kunden, Super-Sticky-Projekte) mit Icon in
+/// Projektfarbe, Kürzel und heutiger Zeit.
 enum Badge {
     private static let height: CGFloat = 18
     private static let segmentInset: CGFloat = 2
     private static let chipPad: CGFloat = 6
     private static let chipSpacing: CGFloat = 2
     private static let gap: CGFloat = 5
-    private static let dotSize: CGFloat = 10
+    /// Icon so hoch wie die Großbuchstaben des Chip-Texts (12 pt: Versalhöhe 8,5 pt)
+    private static let dotSize: CGFloat = 9
+    private static let iconWidth = dotSize * MDI.widthRatio
     private static let maxProjectWidth: CGFloat = 120
     private static let background = NSColor(white: 0.13, alpha: 1)
 
     struct Chip {
-        /// nil bei laufendem Timer ohne Projekt
-        let projectId: String?
-        /// Kurzname in der Pill
+        /// Kunde ("" = ohne Kunde); nil bei Projekt-Chips und laufendem Timer ohne Projekt
+        let clientId: String?
+        /// Super-Sticky-Projekt: Klick startet/stoppt dessen Timer
+        var projectId: String? = nil
+        /// Kürzel in der Pill
         let name: String
-        /// voller Projektname für den Tooltip
+        /// voller Name für den Tooltip
         let fullName: String
         let color: NSColor?
-        /// Form aus dem Kunden-Icon (SF Symbol); nil = Punkt
+        /// MDI-Icon; nil = Standard-Kreis
         let symbol: String?
         /// heutige Zeit; nil bei 0:00 (dann ohne Zeit)
         let time: String?
@@ -130,13 +124,16 @@ enum Badge {
         let chip: Chip
     }
 
+    /// `offline`: Wolke hinter der Tagessumme (Solidtime nicht erreichbar oder Aktionen warten)
     static func image(
-        total: String, color: NSColor, chips: [Chip] = [], density: Density = .full
+        total: String, color: NSColor, chips: [Chip] = [], density: Density = .full, offline: Bool = false
     ) -> (image: NSImage, hits: [Hit]) {
         let nameFont = NSFont.systemFont(ofSize: 12, weight: .medium)
         let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let totalFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         let running = chips.contains(where: \.active)
+        // Zeilenhöhe des Chip-Texts, auch für Chips ohne sichtbaren Namen
+        let lineHeight = NSAttributedString(string: "A", attributes: [.font: nameFont]).size().height
 
         // Ohne Timer: Segment nur getönt, damit „läuft nicht“ sofort erkennbar ist
         let segmentFill = running ? color : color.withAlphaComponent(0.28)
@@ -145,8 +142,10 @@ enum Badge {
             .foregroundColor: running ? NSColor(white: 0.08, alpha: 1) : color,
         ])
         let segmentHeight = height - 2 * segmentInset
+        let offlineWidth: CGFloat = offline ? iconWidth + 3 : 0
         let segment = NSRect(
-            x: segmentInset, y: segmentInset, width: ceil(totalText.size().width) + 12, height: segmentHeight
+            x: segmentInset, y: segmentInset, width: ceil(totalText.size().width) + 12 + offlineWidth,
+            height: segmentHeight
         )
 
         // Chips nacheinander rechts vom Segment anordnen
@@ -167,7 +166,7 @@ enum Badge {
             let time = !showTime ? NSAttributedString() : NSAttributedString(string: chip.time ?? "", attributes: [
                 .font: timeFont, .foregroundColor: NSColor(white: 1, alpha: chip.active ? 0.6 : 0.4),
             ])
-            var width = chipPad + dotSize + chipPad
+            var width = chipPad + iconWidth + chipPad
             if showName { width += gap + ceil(name.size().width) }
             if showTime { width += gap + ceil(time.size().width) }
             let rect = NSRect(x: x + chipSpacing, y: segmentInset, width: width, height: segmentHeight)
@@ -183,20 +182,33 @@ enum Badge {
             segmentFill.setFill()
             NSBezierPath(roundedRect: segment, xRadius: segmentHeight / 2, yRadius: segmentHeight / 2).fill()
             let ts = totalText.size()
-            totalText.draw(at: NSPoint(x: segment.midX - ts.width / 2, y: segment.midY - ts.height / 2))
+            totalText.draw(at: NSPoint(x: segment.minX + 6, y: segment.midY - ts.height / 2))
+            if offline {
+                let textColor = running ? NSColor(white: 0.08, alpha: 1) : color
+                MDI.image("cloud-off-outline", color: textColor, size: dotSize).draw(
+                    in: NSRect(x: segment.minX + 6 + ceil(ts.width) + 3, y: segment.midY - dotSize / 2,
+                               width: iconWidth, height: dotSize)
+                )
+            }
 
             for l in layouts {
-                // laufender Chip hell hinterlegt, Favoriten ohne Timer gedimmt
-                if l.chip.active {
-                    NSColor(white: 1, alpha: 0.16).setFill()
+                // laufender Chip hell hinterlegt, Favoriten ohne Timer gedimmt;
+                // Super-Sticky-Projekte immer etwas heller als Kunden
+                let isProject = l.chip.projectId != nil
+                let fill: CGFloat = l.chip.active ? (isProject ? 0.24 : 0.16) : (isProject ? 0.09 : 0)
+                if fill > 0 {
+                    NSColor(white: 1, alpha: fill).setFill()
                     NSBezierPath(roundedRect: l.rect, xRadius: segmentHeight / 2, yRadius: segmentHeight / 2).fill()
                 }
                 var cx = l.rect.minX + chipPad
-                ProjectIcon.image(l.chip.symbol, color: l.chip.color ?? .white, size: dotSize).draw(
-                    in: NSRect(x: cx, y: (height - dotSize) / 2, width: dotSize, height: dotSize),
+                // Icon mittig auf der Versalhöhe des Texts
+                let baseline = (height - lineHeight) / 2 - nameFont.descender
+                let iconY = baseline + nameFont.capHeight / 2 - dotSize / 2
+                MDI.image(l.chip.symbol, color: l.chip.color ?? .white, size: dotSize).draw(
+                    in: NSRect(x: cx, y: iconY, width: iconWidth, height: dotSize),
                     from: .zero, operation: .sourceOver, fraction: l.chip.active ? 1 : 0.6
                 )
-                cx += dotSize + gap
+                cx += iconWidth + gap
                 l.name.draw(at: NSPoint(x: cx, y: (height - l.name.size().height) / 2))
                 cx += ceil(l.name.size().width) + gap
                 l.time.draw(at: NSPoint(x: cx, y: (height - l.time.size().height) / 2))
@@ -223,11 +235,11 @@ enum Badge {
     }
 }
 
-/// Kurznamen (max. 3 Zeichen) für die Chips, eindeutig innerhalb von `names`.
+/// Automatische Kurznamen (max. 3 Zeichen) für die Chips, eindeutig innerhalb von `names`.
 /// Namen mit ≤ 3 Zeichen bleiben unverändert. Sonst gewinnt der erste freie
 /// Kandidat: kurzes Wort im Namen (hinten zuerst, z. B. „meetings-hbt“ → „hbt“),
 /// Anfang des letzten Worts, Anfangsbuchstaben der Wörter, Anfang des Namens.
-/// `fixed` enthält eigene Kürzel aus den Einstellungen (gleicher Index, nil = automatisch).
+/// `fixed` enthält eigene Kürzel aus den Einstellungen (beliebig lang, gleicher Index, nil = automatisch).
 func shortNames(_ names: [String], fixed: [String?] = []) -> [String] {
     let fixedAt = { (i: Int) in i < fixed.count ? fixed[i] : nil }
     // eigene Kürzel und unveränderte Namen zuerst reservieren, damit sie nie verdrängt werden

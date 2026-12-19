@@ -13,10 +13,9 @@ macOS 14+, Xcode bzw. Command Line Tools (Swift 6).
 ## Einrichten
 
 ```bash
-cp env.example .env   # SOLIDTIME_URL und SOLIDTIME_TOKEN eintragen
 ./build_app.sh        # baut, installiert nach /Applications und startet
 ```
 
-Token später ändern ohne Neu-Bauen: `~/.config/solidtimebar/.env` anlegen.
+Beim ersten Start in der Pill auf `setup` klicken und im Tab „Solidtime“ URL und API-Token der eigenen Instanz eintragen, „Verbindung testen“, „Speichern“. Das Token liegt im macOS-Schlüsselbund.
 
 Autostart: im Menü „Beim Anmelden starten“ anhaken.

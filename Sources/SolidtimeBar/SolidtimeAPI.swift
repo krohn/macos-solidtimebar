@@ -2,7 +2,8 @@ import Foundation
 
 // MARK: - Modelle
 
-struct TimeEntry: Decodable, Sendable {
+/// Codable: Server-Antworten (snake_case per Decoder) und lokaler Zwischenspeicher (Feldnamen).
+struct TimeEntry: Codable, Sendable {
     let id: String
     let start: String
     let end: String?
@@ -28,7 +29,7 @@ struct TimeEntry: Decodable, Sendable {
     var groupKey: String? { taskId ?? projectId }
 }
 
-struct Project: Decodable, Sendable {
+struct Project: Codable, Sendable {
     let id: String
     let name: String
     /// Projektfarbe als `#rrggbb`
@@ -39,6 +40,9 @@ struct Project: Decodable, Sendable {
     let archivedAt: String?
     let isBillable: Bool?
     let billable: Bool?
+    let isPublic: Bool?
+    /// geschätzte Zeit in Sekunden; beim Ändern der Farbe unverändert zurückschicken
+    let estimatedTime: Int?
 
     var archived: Bool { isArchived ?? (archivedAt != nil) }
     var isBillableProject: Bool { isBillable ?? billable ?? false }
@@ -50,7 +54,10 @@ private struct Client: Decodable {
 }
 
 private struct Membership: Decodable {
-    struct Org: Decodable { let id: String }
+    struct Org: Decodable {
+        let id: String
+        let name: String?
+    }
     let id: String
     let organization: Org?
     let organizationId: String?
@@ -69,7 +76,7 @@ private struct Page<T: Decodable>: Decodable {
 }
 
 /// Projekt samt Kundenname (für Gruppierung im Menü).
-struct ProjectWithClient: Sendable {
+struct ProjectWithClient: Codable, Sendable {
     let project: Project
     let clientName: String
 }
@@ -105,10 +112,27 @@ actor SolidtimeAPI {
         return d
     }()
 
-    init(config: Config) {
-        baseURL = config.url
-        token = config.token
-        orgId = config.orgId
+    init(connection: Connection) {
+        baseURL = connection.url
+        token = connection.token
+        orgId = connection.orgId
+    }
+
+    /// Verbindungstest: Benutzer und Organisationen des Tokens.
+    func testConnection() async throws -> ConnectionInfo {
+        struct Me: Decodable {
+            struct User: Decodable {
+                let name: String
+                let email: String
+            }
+            let data: User
+        }
+        let me = try decoder.decode(Me.self, from: try await request("GET", "/api/v1/users/me"))
+        let memberships = try decoder.decode(
+            Page<Membership>.self, from: try await request("GET", "/api/v1/users/me/memberships")
+        ).data
+        let orgs = memberships.compactMap { m in m.orgId.map { ($0, m.organization?.name ?? $0) } }
+        return ConnectionInfo(userName: me.data.name, email: me.data.email, organizations: orgs)
     }
 
     // MARK: HTTP
@@ -133,7 +157,8 @@ actor SolidtimeAPI {
         }
         let (data, response) = try await URLSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw APIError(message: "HTTP \(http.statusCode)")
+            let hint = http.statusCode == 401 ? " – Token ungültig" : http.statusCode == 404 ? " – URL prüfen" : ""
+            throw APIError(message: "HTTP \(http.statusCode)\(hint)")
         }
         return data
     }
@@ -193,44 +218,30 @@ actor SolidtimeAPI {
     func fetchToday() async throws -> TodaySummary {
         let start = Calendar.current.startOfDay(for: Date())
         let end = Calendar.current.date(byAdding: .day, value: 1, to: start)!
-        let entries = try await fetchEntries(from: start, to: end)
-        let now = Date()
-
-        var total = 0
-        var running: TimeEntry?
-        var byKey: [String: Int] = [:]
-        var byProject: [String: Int] = [:]
-        for e in entries {
-            let dur = e.seconds(now: now)
-            total += dur
-            byKey[e.groupKey ?? "", default: 0] += dur
-            if let pid = e.projectId { byProject[pid, default: 0] += dur }
-            if e.isRunning { running = e }
-        }
-        let currentTask = running.map { byKey[$0.groupKey ?? ""] ?? 0 } ?? 0
-        return TodaySummary(total: total, running: running, currentTask: currentTask, byProject: byProject)
+        return summarizeToday(try await fetchEntries(from: start, to: end), now: Date())
     }
 
-    /// Gesamtarbeitszeit der laufenden Woche (Montag 00:00 bis Sonntag 24:00).
-    func fetchWeekTotal() async throws -> Int {
-        var cal = Calendar(identifier: .iso8601)
-        cal.timeZone = .current
-        let start = cal.dateInterval(of: .weekOfYear, for: Date())!.start
-        let end = cal.date(byAdding: .day, value: 7, to: start)!
-        let now = Date()
-        return try await fetchEntries(from: start, to: end).reduce(0) { $0 + $1.seconds(now: now) }
+    /// Einträge der ISO-Woche von `date` (Montag 00:00 bis Sonntag 24:00).
+    func fetchWeekEntries(containing date: Date) async throws -> [TimeEntry] {
+        let start = isoWeekStart(date)
+        return try await fetchEntries(from: start, to: isoCalendar.date(byAdding: .day, value: 7, to: start)!)
+    }
+
+    /// Sekunden je Tag und Projekt in der ISO-Woche von `date`.
+    func fetchWeek(containing date: Date) async throws -> WeekDays {
+        groupByDay(try await fetchWeekEntries(containing: date), now: Date())
     }
 
     // MARK: Projekte
 
-    /// Alle aktiven Projekte, sortiert nach Kunde (ohne Kunde ans Ende), dann alphabetisch.
+    /// Alle Projekte samt archivierten (die braucht die Historie für Namen und Farben),
+    /// sortiert nach Kunde (ohne Kunde ans Ende), dann alphabetisch.
     func fetchProjects() async throws -> [ProjectWithClient] {
         let org = try await resolveMembership().org
         let clients: [Client] = try await getAll("/api/v1/organizations/\(org)/clients")
         let clientNames = Dictionary(clients.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let projects: [Project] = try await getAll("/api/v1/organizations/\(org)/projects")
         return projects
-            .filter { !$0.archived }
             .map { ProjectWithClient(project: $0, clientName: $0.clientId.flatMap { clientNames[$0] } ?? "") }
             .sorted {
                 ($0.clientName.isEmpty ? 1 : 0, $0.clientName.lowercased(), $0.project.name.lowercased())
@@ -238,11 +249,29 @@ actor SolidtimeAPI {
             }
     }
 
-    private func startEntry(_ project: Project) async throws {
+    /// Projektfarbe in Solidtime ändern. Die API verlangt beim PUT auch Name,
+    /// Abrechenbarkeit und Kunde; die übrigen Felder gehen unverändert zurück,
+    /// `billable_rate` fehlt absichtlich (dann bleibt der Satz erhalten).
+    func updateProjectColor(_ project: Project, color: String) async throws {
+        let org = try await resolveMembership().org
+        var payload: [String: Any] = [
+            "name": project.name,
+            "color": color,
+            "is_billable": project.isBillableProject,
+            "client_id": project.clientId ?? NSNull(),
+            "is_archived": project.archived,
+            "estimated_time": project.estimatedTime ?? NSNull(),
+        ]
+        if let isPublic = project.isPublic { payload["is_public"] = isPublic }
+        _ = try await request("PUT", "/api/v1/organizations/\(org)/projects/\(project.id)", body: payload)
+    }
+
+    /// Startet einen Timer im Projekt; `at` erlaubt nachgesendete Starts (Offline-Modus).
+    func startEntry(_ project: Project, at: Date = Date()) async throws {
         let (org, member) = try await resolveMembership()
         let payload: [String: Any] = [
             "member_id": member,
-            "start": formatISODate(Date()),
+            "start": formatISODate(at),
             "end": NSNull(),
             "billable": project.isBillableProject,
             "project_id": project.id,
@@ -253,12 +282,14 @@ actor SolidtimeAPI {
         _ = try await request("POST", "/api/v1/organizations/\(org)/time-entries", body: payload)
     }
 
-    private func stopEntry(_ entry: TimeEntry) async throws {
+    private func stopEntry(_ entry: TimeEntry, at: Date = Date()) async throws {
         let (org, member) = try await resolveMembership()
+        // nie vor dem Start beenden (nachgesendeter Stopp, Timer anderswo später gestartet)
+        let end = max(at, entry.startDate ?? at)
         let payload: [String: Any] = [
             "member_id": entry.memberId ?? member,
             "start": entry.start,
-            "end": formatISODate(Date()),
+            "end": formatISODate(end),
             "billable": entry.billable ?? false,
             "project_id": entry.projectId ?? NSNull(),
             "task_id": entry.taskId ?? NSNull(),
@@ -280,9 +311,9 @@ actor SolidtimeAPI {
         if active?.projectId != project.id { try await startEntry(project) }
     }
 
-    /// Stoppt den laufenden Timer (falls einer läuft).
-    func stopRunning() async throws {
-        if let active = try await fetchToday().running { try await stopEntry(active) }
+    /// Stoppt den laufenden Timer (falls einer läuft), bei nachgesendeten Stopps zum Zeitpunkt `at`.
+    func stopRunning(at: Date = Date()) async throws {
+        if let active = try await fetchToday().running { try await stopEntry(active, at: at) }
     }
 }
 
@@ -305,4 +336,46 @@ func formatISODate(_ date: Date) -> String { isoFormatter.string(from: date) }
 
 func parseISODate(_ s: String) -> Date? {
     isoFormatter.date(from: s) ?? isoFractionalFormatter.date(from: s)
+}
+
+/// Sekunden je Tag (Tagesbeginn) und Projekt-ID ("" = ohne Projekt)
+typealias WeekDays = [Date: [String: Int]]
+
+/// Auswertung von heute aus Einträgen; ein Eintrag zählt zum Tag seines Starts.
+func summarizeToday(_ entries: [TimeEntry], now: Date) -> TodaySummary {
+    let today = Calendar.current.startOfDay(for: now)
+    var total = 0
+    var running: TimeEntry?
+    var byKey: [String: Int] = [:]
+    var byProject: [String: Int] = [:]
+    for e in entries where e.startDate.map({ Calendar.current.startOfDay(for: $0) == today }) ?? false {
+        let dur = e.seconds(now: now)
+        total += dur
+        byKey[e.groupKey ?? "", default: 0] += dur
+        if let pid = e.projectId { byProject[pid, default: 0] += dur }
+        if e.isRunning { running = e }
+    }
+    let currentTask = running.map { byKey[$0.groupKey ?? ""] ?? 0 } ?? 0
+    return TodaySummary(total: total, running: running, currentTask: currentTask, byProject: byProject)
+}
+
+/// Sekunden je Tag (Tag des Starts) und Projekt-ID.
+func groupByDay(_ entries: [TimeEntry], now: Date) -> WeekDays {
+    var days: WeekDays = [:]
+    for e in entries {
+        guard let start = e.startDate else { continue }
+        days[isoCalendar.startOfDay(for: start), default: [:]][e.projectId ?? "", default: 0] += e.seconds(now: now)
+    }
+    return days
+}
+
+/// Kalender mit Wochenbeginn Montag in der lokalen Zeitzone
+let isoCalendar: Calendar = {
+    var cal = Calendar(identifier: .iso8601)
+    cal.timeZone = .current
+    return cal
+}()
+
+func isoWeekStart(_ date: Date) -> Date {
+    isoCalendar.dateInterval(of: .weekOfYear, for: date)!.start
 }

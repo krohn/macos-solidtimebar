@@ -26,11 +26,8 @@ COMMIT="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- Sources Resource
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :SolidtimeBarCommit string $COMMIT" "$APP/Contents/Info.plist"
 cp assets/solidtime.icns "$APP/Contents/Resources/solidtime.icns"
-# Die .env (mit Token!) wird ins Bundle eingebettet. Sie kann zur Laufzeit von
-# ~/.config/solidtimebar/.env überschrieben werden – siehe Config.load().
-if [ -f .env ]; then
-    cp .env "$APP/Contents/Resources/.env"
-fi
+# Material Design Icons: Font, Namensliste, Lizenz
+cp -R Resources/mdi "$APP/Contents/Resources/mdi"
 # Ad-hoc-Signatur: nötig, damit macOS Notifications für das Bundle zulässt
 codesign --force --sign - "$APP"
 
