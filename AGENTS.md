@@ -19,7 +19,7 @@ Native macOS-Menubar-App (Swift, AppKit + SwiftUI), die die heutige Arbeitszeit 
   - Arbeitszeit: pro Woche oder Sollstunden je Wochentag
   - Benachrichtigungen: Nachfragen, Zeitfenster, Warnungen
   - Meetings: Nachfragen zu Beginn, vor und nach dem Ende
-  - Allgemein: Autostart, Update-Check
+  - Allgemein: Autostart, Update-Check, Einstellungen exportieren/importieren (JSON, ohne Zugangsdaten)
 
   Jede Notification-Art hat einen Knopf „Vorschau“. Gespeichert wird lokal in `UserDefaults`, das Token im Schlüsselbund.
 
@@ -40,7 +40,8 @@ Swift-Package ohne Xcode-Projekt (`Package.swift`, Swift 6). Code in `Sources/So
 - `SolidtimeAPI.swift`: `actor` mit API-Client, Modelle, Start/Stopp, Auswertung (`summarizeToday`, `groupByDay`).
 - `Badge.swift`: Pill-Rendering, `WorkStatus`, `NSColor(hex:)`, `shortNames`.
 - `Notifier.swift`: `UserNotifications`. Klick öffnet das Hauptpanel bzw. einen https-Link. Knopf „Timer stoppen“.
-- `Settings.swift`: `SettingsStore` und Einstellungsfenster mit allen Tabs.
+- `Settings.swift`: `SettingsStore` (`load()` liest alles aus `UserDefaults`) und Einstellungsfenster mit allen Tabs.
+- `SettingsTransfer.swift`: Export und Import der Einstellungen als JSON (Tab „Allgemein“). Schlüssel und Typen stehen in `SettingsStore.transferKeys`. Eine neue Einstellung muss dort eingetragen werden.
 - `Connection.swift`: Zugangsdaten (URL/Organisation in `UserDefaults`, Token im Schlüsselbund: Dienst „SolidtimeBar“, Konto = URL) und `ConnectionModel` (Test, Speichern).
 - `Offline.swift`: `OfflineCache` (`~/Library/Application Support/SolidtimeBar/cache.json`) und Warteschlange `PendingAction`.
 - `Meetings.swift`: `MeetingWatcher` (EventKit): Kalenderzugriff, Kalenderliste, fällige Meetings je `Moment` (Beginn, vor Ende, nach Ende).

@@ -1,6 +1,7 @@
 import AppKit
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Lokale Einstellungen (pro Gerät in `UserDefaults`): Kunden in der Pill samt
 /// Reihenfolge und Kürzel, Farben, Icons und Sticky-Stufen, Arbeitszeit (pro Woche
@@ -47,48 +48,48 @@ final class SettingsStore: ObservableObject {
     private static let meetingAfterEndMinutesKey = "meetingAfterEndMinutes"
 
     /// Firmen-IDs ("" = ohne Kunde) in Pill-Reihenfolge
-    @Published var favoriteClients: [String] {
+    @Published var favoriteClients: [String] = [] {
         didSet { UserDefaults.standard.set(favoriteClients, forKey: Self.favoriteClientsKey); onChange?() }
     }
     /// eigene Kürzel je Firmen-ID (beliebig lang); fehlt eins, wird es berechnet
-    @Published var clientAbbreviations: [String: String] {
+    @Published var clientAbbreviations: [String: String] = [:] {
         didSet { UserDefaults.standard.set(clientAbbreviations, forKey: Self.clientAbbreviationsKey); onChange?() }
     }
     /// Sticky: Projekte, die im Kunden-Dropdown oben stehen (in dieser Reihenfolge)
-    @Published var pinned: [String] {
+    @Published var pinned: [String] = [] {
         didSet { UserDefaults.standard.set(pinned, forKey: Self.pinnedKey); onChange?() }
     }
     /// Projekte, die im Dropdown nicht erscheinen
-    @Published var hidden: Set<String> {
+    @Published var hidden: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(hidden), forKey: Self.hiddenKey); onChange?() }
     }
     /// Super-Sticky: zusätzlich als eigener Chip in der Pill (in dieser Reihenfolge)
-    @Published var superSticky: [String] {
+    @Published var superSticky: [String] = [] {
         didSet { UserDefaults.standard.set(superSticky, forKey: Self.superStickyKey); onChange?() }
     }
     /// MDI-Icon je Kunden-ID ("" = ohne Kunde); Standard für alle Projekte des Kunden
-    @Published var clientIcons: [String: String] {
+    @Published var clientIcons: [String: String] = [:] {
         didSet { UserDefaults.standard.set(clientIcons, forKey: Self.clientIconsKey); onChange?() }
     }
     /// eigene Farbe (`#rrggbb`) je Kunden-ID; fehlt sie, gilt die Farbe seiner Projekte
-    @Published var clientColors: [String: String] {
+    @Published var clientColors: [String: String] = [:] {
         didSet { UserDefaults.standard.set(clientColors, forKey: Self.clientColorsKey); onChange?() }
     }
     /// nur `clientColorToken` je Projekt-ID: Kundenfarbe statt Solidtime-Farbe.
     /// Eigene Projektfarben speichert Solidtime selbst (`saveProjectColor`).
-    @Published var projectColors: [String: String] {
+    @Published var projectColors: [String: String] = [:] {
         didSet { UserDefaults.standard.set(projectColors, forKey: Self.projectColorsKey); onChange?() }
     }
     /// eigener Pill-Text je Projekt-ID (Super-Sticky-Chip); fehlt er, wird er berechnet
-    @Published var projectAbbreviations: [String: String] {
+    @Published var projectAbbreviations: [String: String] = [:] {
         didSet { UserDefaults.standard.set(projectAbbreviations, forKey: Self.projectAbbreviationsKey); onChange?() }
     }
     /// eigenes MDI-Icon je Projekt-ID; fehlt es, gilt das Icon des Kunden
-    @Published var projectIcons: [String: String] {
+    @Published var projectIcons: [String: String] = [:] {
         didSet { UserDefaults.standard.set(projectIcons, forKey: Self.projectIconsKey); onChange?() }
     }
     /// Arbeitstage pro Woche (1–7): Teiler für den Schnitt und das Tagessoll
-    @Published var workDays: Int {
+    @Published var workDays: Int = 0 {
         didSet {
             // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
             if !(1...7).contains(workDays) { workDays = min(max(workDays, 1), 7) }
@@ -97,7 +98,7 @@ final class SettingsStore: ObservableObject {
         }
     }
     /// Wochenarbeitszeit in Stunden; 0 = keine Soll-Linie
-    @Published var weeklyHours: Double {
+    @Published var weeklyHours: Double = 0 {
         didSet {
             // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
             if !(0...80).contains(weeklyHours) { weeklyHours = min(max(weeklyHours, 0), 80) }
@@ -106,11 +107,11 @@ final class SettingsStore: ObservableObject {
         }
     }
     /// Sollarbeitszeit je Wochentag statt Wochenarbeitszeit ÷ Arbeitstage
-    @Published var workTimePerWeekday: Bool {
+    @Published var workTimePerWeekday: Bool = false {
         didSet { UserDefaults.standard.set(workTimePerWeekday, forKey: Self.perWeekdayKey); onChange?() }
     }
     /// Sollstunden je Wochentag (`Calendar`-Wochentag, 1 = Sonntag); fehlend oder 0 = frei
-    @Published var weekdayHours: [Int: Double] {
+    @Published var weekdayHours: [Int: Double] = [:] {
         didSet {
             let plist = Dictionary(uniqueKeysWithValues: weekdayHours.map { (String($0.key), $0.value) })
             UserDefaults.standard.set(plist, forKey: Self.weekdayHoursKey)
@@ -118,11 +119,11 @@ final class SettingsStore: ObservableObject {
         }
     }
     /// Tages-/Wochenbalken nach Kunden statt nach Projekten zusammenfassen und färben
-    @Published var chartByClient: Bool {
+    @Published var chartByClient: Bool = false {
         didSet { UserDefaults.standard.set(chartByClient, forKey: Self.chartByClientKey); onChange?() }
     }
     /// Nachfrage „noch aktuell?“ alle n Minuten Laufzeit desselben Timers; 0 = nie
-    @Published var runningReminderMinutes: Int {
+    @Published var runningReminderMinutes: Int = 0 {
         didSet {
             // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
             if !(0...480).contains(runningReminderMinutes) { runningReminderMinutes = min(max(runningReminderMinutes, 0), 480) }
@@ -130,7 +131,7 @@ final class SettingsStore: ObservableObject {
         }
     }
     /// Nachfrage „jetzt tracken?“ alle n Minuten ohne laufenden Timer; 0 = nie
-    @Published var idleReminderMinutes: Int {
+    @Published var idleReminderMinutes: Int = 0 {
         didSet {
             // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
             if !(0...480).contains(idleReminderMinutes) { idleReminderMinutes = min(max(idleReminderMinutes, 0), 480) }
@@ -139,23 +140,23 @@ final class SettingsStore: ObservableObject {
     }
     /// Zeitfenster für Nachfragen je Wochentag (`Calendar`-Zählung:
     /// 1 = Sonntag … 7 = Samstag); fehlt ein Tag, ist er aus
-    @Published var reminderDays: [Int: DayWindow] {
+    @Published var reminderDays: [Int: DayWindow] = [:] {
         didSet {
             let plist = Dictionary(uniqueKeysWithValues: reminderDays.map { (String($0.key), [$0.value.start, $0.value.end]) })
             UserDefaults.standard.set(plist, forKey: Self.reminderDaysKey)
         }
     }
     /// Warnungen bei erreichter Tageszeit (Sekunden); das Einstellungsfenster sortiert sie aufsteigend
-    @Published var warnings: [Int] {
+    @Published var warnings: [Int] = [] {
         didSet { UserDefaults.standard.set(warnings, forKey: Self.warningsKey) }
     }
 
     /// zu Beginn von Kalender-Terminen nachfragen, ob der Timer wechseln soll
-    @Published var meetingReminders: Bool {
+    @Published var meetingReminders: Bool = false {
         didSet { UserDefaults.standard.set(meetingReminders, forKey: Self.meetingRemindersKey) }
     }
     /// so viele Minuten vor Meeting-Beginn nachfragen (0 = zum Start)
-    @Published var meetingLeadMinutes: Int {
+    @Published var meetingLeadMinutes: Int = 0 {
         didSet {
             // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
             if !(0...30).contains(meetingLeadMinutes) { meetingLeadMinutes = min(max(meetingLeadMinutes, 0), 30) }
@@ -163,11 +164,11 @@ final class SettingsStore: ObservableObject {
         }
     }
     /// vor Meeting-Ende nachfragen, ob der Timer wechseln soll
-    @Published var meetingBeforeEndReminders: Bool {
+    @Published var meetingBeforeEndReminders: Bool = false {
         didSet { UserDefaults.standard.set(meetingBeforeEndReminders, forKey: Self.meetingBeforeEndKey) }
     }
     /// so viele Minuten vor Meeting-Ende nachfragen (0 = zum Ende)
-    @Published var meetingBeforeEndMinutes: Int {
+    @Published var meetingBeforeEndMinutes: Int = 0 {
         didSet {
             // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
             if !(0...30).contains(meetingBeforeEndMinutes) { meetingBeforeEndMinutes = min(max(meetingBeforeEndMinutes, 0), 30) }
@@ -175,11 +176,11 @@ final class SettingsStore: ObservableObject {
         }
     }
     /// nach Meeting-Ende nachfragen, ob der Timer wechseln soll
-    @Published var meetingAfterEndReminders: Bool {
+    @Published var meetingAfterEndReminders: Bool = false {
         didSet { UserDefaults.standard.set(meetingAfterEndReminders, forKey: Self.meetingAfterEndKey) }
     }
     /// so viele Minuten nach Meeting-Ende nachfragen (0 = zum Ende)
-    @Published var meetingAfterEndMinutes: Int {
+    @Published var meetingAfterEndMinutes: Int = 0 {
         didSet {
             // nur bei Abweichung neu setzen, sonst Endlosrekursion beim Schreiben per Key-Path
             if !(0...30).contains(meetingAfterEndMinutes) { meetingAfterEndMinutes = min(max(meetingAfterEndMinutes, 0), 30) }
@@ -199,7 +200,7 @@ final class SettingsStore: ObservableObject {
         meetingReminders || meetingBeforeEndReminders || meetingAfterEndReminders
     }
     /// abgewählte Kalender (`calendarIdentifier`); neue Kalender zählen automatisch mit
-    @Published var meetingExcludedCalendars: Set<String> {
+    @Published var meetingExcludedCalendars: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(meetingExcludedCalendars), forKey: Self.meetingExcludedKey) }
     }
 
@@ -209,7 +210,7 @@ final class SettingsStore: ObservableObject {
     }
 
     /// beim Start und alle 24 h auf GitHub nach einer neuen Version suchen
-    @Published var autoUpdateCheck: Bool {
+    @Published var autoUpdateCheck: Bool = false {
         didSet { UserDefaults.standard.set(autoUpdateCheck, forKey: Self.autoUpdateCheckKey); onChange?() }
     }
     /// aktive Projekte vom Server (setzt der AppController nach dem Laden)
@@ -225,6 +226,25 @@ final class SettingsStore: ObservableObject {
     var saveProjectColor: ((Project, String) async throws -> Void)?
 
     init() {
+        load()
+    }
+
+    /// Schlüssel und Werttyp aller Einstellungen für Export/Import (`SettingsTransfer`).
+    /// Zugangsdaten gehören nicht dazu (Tab „Solidtime“, Schlüsselbund).
+    static let transferKeys: [String: SettingsTransfer.Kind] = [
+        favoriteClientsKey: .strings, clientAbbreviationsKey: .stringMap, pinnedKey: .strings,
+        hiddenKey: .strings, clientIconsKey: .stringMap, clientColorsKey: .stringMap,
+        projectColorsKey: .stringMap, projectIconsKey: .stringMap, superStickyKey: .strings,
+        projectAbbreviationsKey: .stringMap, workDaysKey: .int, weeklyHoursKey: .number,
+        perWeekdayKey: .bool, weekdayHoursKey: .numberMap, autoUpdateCheckKey: .bool,
+        chartByClientKey: .bool, runningReminderKey: .int, idleReminderKey: .int,
+        reminderDaysKey: .intListMap, warningsKey: .ints, meetingRemindersKey: .bool,
+        meetingLeadKey: .int, meetingExcludedKey: .strings, meetingBeforeEndKey: .bool,
+        meetingBeforeEndMinutesKey: .int, meetingAfterEndKey: .bool, meetingAfterEndMinutesKey: .int,
+    ]
+
+    /// Alle Werte aus `UserDefaults` lesen (Start und nach einem Import), samt Migration alter Formate.
+    func load() {
         let d = UserDefaults.standard
         favoriteClients = d.stringArray(forKey: Self.favoriteClientsKey) ?? []
         clientAbbreviations = d.dictionary(forKey: Self.clientAbbreviationsKey) as? [String: String] ?? [:]
@@ -1038,6 +1058,8 @@ private struct GeneralTab: View {
     @ObservedObject var updates: UpdateChecker
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var launchError: String?
+    /// Ergebnis von Export/Import (Text, Fehler?)
+    @State private var transferResult: (text: String, failed: Bool)?
 
     var body: some View {
         Form {
@@ -1049,6 +1071,26 @@ private struct GeneralTab: View {
                 }
             } footer: {
                 FooterText("Auch unter Systemeinstellungen › Allgemein › Anmeldeobjekte.")
+            }
+
+            Section {
+                HStack(spacing: 8) {
+                    Button("Exportieren …", action: exportSettings)
+                    Button("Importieren …", action: importSettings)
+                    Spacer()
+                }
+                if let transferResult {
+                    Label(
+                        transferResult.text,
+                        systemImage: transferResult.failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+                    )
+                    .foregroundStyle(transferResult.failed ? .red : .green)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text("Einstellungen sichern")
+            } footer: {
+                FooterText("JSON-Datei mit Kunden, Projekten, Arbeitszeit, Benachrichtigungen und Meetings. URL, Organisation und API-Token sind nicht enthalten. Beim Import bleiben Werte, die in der Datei fehlen, unverändert.")
             }
 
             Section("Über") {
@@ -1107,6 +1149,42 @@ private struct GeneralTab: View {
                 .foregroundStyle(.orange)
                 .lineLimit(1)
                 .help(message)
+        }
+    }
+
+    /// Einstellungen als JSON-Datei speichern (Dateidialog).
+    private func exportSettings() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "SolidtimeBar-Einstellungen-\(Date().formatted(.iso8601.year().month().day())).json"
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try SettingsTransfer.export().write(to: url, options: .atomic)
+            transferResult = ("Gespeichert: \(url.lastPathComponent)", false)
+        } catch {
+            transferResult = ("Export fehlgeschlagen: \(error.localizedDescription)", true)
+        }
+    }
+
+    /// JSON-Datei wählen, nach Rückfrage übernehmen.
+    private func importSettings() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let alert = NSAlert()
+        alert.messageText = "Einstellungen importieren?"
+        alert.informativeText = "Die Werte aus „\(url.lastPathComponent)“ ersetzen die aktuellen Einstellungen. Zugangsdaten bleiben unverändert."
+        alert.addButton(withTitle: "Importieren")
+        alert.addButton(withTitle: "Abbrechen")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            let count = try store.importSettings(try Data(contentsOf: url))
+            transferResult = (count == 1 ? "1 Wert übernommen" : "\(count) Werte übernommen", false)
+        } catch {
+            transferResult = ("Import fehlgeschlagen: \(error.localizedDescription)", true)
         }
     }
 

@@ -4,6 +4,12 @@ Alle nennenswerten Änderungen an SolidtimeBar. Format nach [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-19
+
+### Neu
+
+- **Einstellungen exportieren und importieren** als JSON-Datei (Tab „Allgemein“): Kunden, Projekte, Arbeitszeit, Benachrichtigungen und Meetings. URL, Organisation und API-Token sind nicht enthalten. Der Import prüft Format und Werte; fehlende Werte bleiben unverändert.
+
 ## [2.1.1] - 2026-12-19
 
 ### Sicherheit

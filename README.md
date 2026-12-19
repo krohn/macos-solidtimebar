@@ -7,6 +7,7 @@ Native macOS-Menubar-App (Swift/AppKit), die die heute getrackte Arbeitszeit aus
 - Sollarbeitszeit pro Woche oder je Wochentag (z. B. Di frei, Fr 8 h)
 - Nachfragen per Notification (Intervalle und Zeitfenster je Wochentag), Warnungen bei erreichter Tageszeit, optional zu Beginn sowie vor und nach dem Ende von Kalender-Terminen; jede Art mit Knopf „Vorschau“
 - Offline-Modus: zeigt den letzten Stand und sendet Start/Stopp später nach
+- Einstellungen als JSON-Datei exportieren und importieren, z. B. für einen zweiten Mac (ohne Zugangsdaten)
 
 ## Installieren
 
