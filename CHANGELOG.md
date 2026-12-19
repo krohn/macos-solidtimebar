@@ -4,6 +4,23 @@ Alle nennenswerten Änderungen an SolidtimeBar. Format nach [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Sicherheit
+
+- Unverschlüsseltes `http://` nur noch für localhost: Sonst ginge das API-Token im Klartext übers Netz.
+- Fehler beim Speichern des Tokens im Schlüsselbund werden gemeldet statt still ignoriert.
+- Zertifikatsfehler gelten nicht mehr als „offline“ und reihen keine Aktionen mehr still ein.
+- Notifications öffnen nur noch https-Links.
+- Release-CI: GitHub-Token nicht mehr in der Clone-URL, temporäre Dateien auch bei Abbruch entfernt.
+
+### Behoben
+
+- Möglicher Absturz beim Entfernen einer Warnung.
+
+### Intern
+
+- Unit-Tests (`swift test`), auch in der CI.
+- Doppelten Code zusammengefasst, AGENTS.md und README aktualisiert.
+
 ## [2.1.0] - 2026-12-19
 
 ### Neu

@@ -12,19 +12,30 @@ export GH_TOKEN="${GITHUB_TOKEN:?CI-Variable GITHUB_TOKEN fehlt}"
 VERSION="${TAG#v}"
 DMG="SolidtimeBar-${VERSION}.dmg"
 
+# Temporäre Verzeichnisse auch bei Abbruch entfernen
+STAGING=""
+TAP_DIR=""
+trap 'rm -rf "$STAGING" "$TAP_DIR"' EXIT
+
+# git für den Tap: Token per Umgebung als HTTP-Header statt in der Clone-URL,
+# damit es weder in .git/config noch in der Prozessliste steht
+tap_git() {
+    GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+        GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" \
+        git "$@"
+}
+
 PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
 [ "$VERSION" = "$PLIST_VERSION" ] || { echo "Fehler: Tag $TAG passt nicht zu Version $PLIST_VERSION in Info.plist"; exit 1; }
 
 ./build_app.sh --build
-# keine Zugangsdaten im Bundle
-if find dist/SolidtimeBar.app -name ".env*" | grep -q .; then echo "Fehler: .env im Bundle"; exit 1; fi
 
 # DMG mit App und Verknüpfung zu /Applications
 STAGING=$(mktemp -d)
 ditto dist/SolidtimeBar.app "$STAGING/SolidtimeBar.app"
 ln -s /Applications "$STAGING/Applications"
 hdiutil create -volname "SolidtimeBar ${VERSION}" -srcfolder "$STAGING" -format UDZO -ov "dist/$DMG"
-rm -rf "$STAGING"
 
 # Release-Notes: Abschnitt dieser Version aus CHANGELOG.md
 NOTES=$(awk -v heading="## [${VERSION}]" '
@@ -40,7 +51,7 @@ echo "Veröffentlicht: https://github.com/${GITHUB_REPO}/releases/tag/${TAG}"
 # Cask im Tap: Vorlage mit Version und Prüfsumme
 SHA256=$(shasum -a 256 "dist/$DMG" | cut -d ' ' -f 1)
 TAP_DIR=$(mktemp -d)
-git clone --quiet --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${TAP_REPO}.git" "$TAP_DIR"
+tap_git clone --quiet --depth 1 "https://github.com/${TAP_REPO}.git" "$TAP_DIR"
 mkdir -p "$TAP_DIR/Casks"
 sed -e "s/@VERSION@/${VERSION}/" -e "s/@SHA256@/${SHA256}/" \
     -e '/^# Vorlage/d' -e '/^# scripts\/publish-release.sh/d' \
@@ -48,6 +59,5 @@ sed -e "s/@VERSION@/${VERSION}/" -e "s/@SHA256@/${SHA256}/" \
 git -C "$TAP_DIR" add Casks/solidtimebar.rb
 git -C "$TAP_DIR" -c user.name="GitLab CI" -c user.email="noreply@${CI_SERVER_HOST}" \
     commit --quiet -m "Update solidtimebar to ${VERSION}"
-git -C "$TAP_DIR" push --quiet origin HEAD
-rm -rf "$TAP_DIR"
+tap_git -C "$TAP_DIR" push --quiet origin HEAD
 echo "Casks/solidtimebar.rb in ${TAP_REPO} auf ${VERSION} gesetzt"

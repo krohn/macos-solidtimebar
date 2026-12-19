@@ -2,7 +2,7 @@ import EventKit
 import Foundation
 
 /// Termine aus dem macOS-Kalender (EventKit): Zugriff anfragen, Kalender auflisten
-/// und Meetings finden, zu deren Beginn nachgefragt werden soll.
+/// und Meetings finden, zu deren Beginn oder Ende jetzt nachgefragt werden soll.
 @MainActor
 final class MeetingWatcher: ObservableObject {
     struct CalendarInfo: Identifiable, Hashable {
@@ -13,7 +13,7 @@ final class MeetingWatcher: ObservableObject {
     }
 
     /// Zeitpunkt der Nachfrage relativ zum Meeting
-    enum Moment: String {
+    enum Moment: String, CaseIterable {
         /// `offset` Sekunden vor Beginn
         case start
         /// `offset` Sekunden vor Ende
@@ -34,8 +34,8 @@ final class MeetingWatcher: ObservableObject {
     @Published private(set) var authorized = false
     @Published private(set) var denied = false
     @Published private(set) var calendars: [CalendarInfo] = []
-    /// bereits gemeldete Meetings (`Meeting.key`)
-    private var fired = Set<String>()
+    /// bereits gemeldete Meetings (`Meeting.key` → Ende); ältere als ein Tag fallen raus
+    private var fired: [String: Date] = [:]
 
     init() {
         updateStatus()
@@ -86,9 +86,10 @@ final class MeetingWatcher: ObservableObject {
                     title: $0.title ?? "Termin", start: $0.startDate, end: $0.endDate
                 )
             }
-            .filter { !fired.contains($0.key) }
+            .filter { fired[$0.key] == nil }
             .sorted { $0.start < $1.start }
-        fired.formUnion(meetings.map(\.key))
+        fired = fired.filter { $0.value > now.addingTimeInterval(-86400) }
+        for m in meetings { fired[m.key] = m.end }
         return meetings
     }
 

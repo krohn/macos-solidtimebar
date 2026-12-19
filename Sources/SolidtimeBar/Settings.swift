@@ -3,8 +3,8 @@ import ServiceManagement
 import SwiftUI
 
 /// Lokale Einstellungen (pro Gerät in `UserDefaults`): Kunden in der Pill samt
-/// Reihenfolge und Kürzel, angeheftete und ausgeblendete Projekte, Kunden-Icons,
-/// Arbeitstage und Wochenarbeitszeit.
+/// Reihenfolge und Kürzel, Farben, Icons und Sticky-Stufen, Arbeitszeit (pro Woche
+/// oder je Wochentag), Nachfragen, Warnungen, Meeting-Nachfragen und Update-Check.
 @MainActor
 final class SettingsStore: ObservableObject {
     private static let favoriteClientsKey = "favoriteClientIds"
@@ -186,6 +186,14 @@ final class SettingsStore: ObservableObject {
             UserDefaults.standard.set(meetingAfterEndMinutes, forKey: Self.meetingAfterEndMinutesKey)
         }
     }
+    /// Schalter und Zeitabstand (Minuten) der Meeting-Nachfrage zu `moment`
+    func meetingReminder(_ moment: MeetingWatcher.Moment) -> (enabled: Bool, minutes: Int) {
+        switch moment {
+        case .start: (meetingReminders, meetingLeadMinutes)
+        case .beforeEnd: (meetingBeforeEndReminders, meetingBeforeEndMinutes)
+        case .afterEnd: (meetingAfterEndReminders, meetingAfterEndMinutes)
+        }
+    }
     /// irgendeine Meeting-Nachfrage aktiv (Kalenderzugriff nötig)
     var anyMeetingReminder: Bool {
         meetingReminders || meetingBeforeEndReminders || meetingAfterEndReminders
@@ -334,8 +342,11 @@ final class SettingsStore: ObservableObject {
         if superSticky.contains(id) { superSticky.removeAll { $0 == id } } else { superSticky.append(id) }
     }
 
-    /// Kunden der geladenen Projekte (id, Name) in Menü-Reihenfolge
-    var clients: [(id: String, name: String)] {
+    /// Kunden der geladenen Projekte (id, Name) in Panel-Reihenfolge
+    var clients: [(id: String, name: String)] { Self.clients(of: projects) }
+
+    /// Kunden der Projekte (id, Name) in deren Reihenfolge, jeder einmal; "" = „Ohne Kunde“
+    static func clients(of projects: [ProjectWithClient]) -> [(id: String, name: String)] {
         var seen = Set<String>()
         return projects.compactMap { p in
             let id = p.project.clientId ?? ""
@@ -359,7 +370,31 @@ final class SettingsStore: ObservableObject {
             favoriteClients.append(id)
         }
     }
+}
 
+// MARK: - Bindings für die Tabs
+
+extension SettingsStore {
+    /// Ganzzahl-Einstellung als `Double` für `NumberField` (gerundet zurückgeschrieben)
+    fileprivate func number(_ key: ReferenceWritableKeyPath<SettingsStore, Int>) -> Binding<Double> {
+        Binding(get: { Double(self[keyPath: key]) }, set: { self[keyPath: key] = Int($0.rounded()) })
+    }
+
+    /// Eintrag `id` einer Zuordnung wie `clientColors`; nil entfernt ihn
+    fileprivate func entry(_ key: ReferenceWritableKeyPath<SettingsStore, [String: String]>, _ id: String) -> Binding<String?> {
+        Binding(get: { self[keyPath: key][id] }, set: { self[keyPath: key][id] = $0 })
+    }
+
+    /// Kürzel-Feld: ohne Leerzeichen am Rand gespeichert, leer = automatisch (Eintrag entfernt)
+    fileprivate func abbreviation(_ key: ReferenceWritableKeyPath<SettingsStore, [String: String]>, _ id: String) -> Binding<String> {
+        Binding(
+            get: { self[keyPath: key][id] ?? "" },
+            set: { value in
+                let trimmed = value.trimmingCharacters(in: .whitespaces)
+                self[keyPath: key][id] = trimmed.isEmpty ? nil : trimmed
+            }
+        )
+    }
 }
 
 
@@ -685,13 +720,7 @@ private struct WorkTimeTab: View {
     @ViewBuilder private var perWeek: some View {
         Section {
             LabeledContent("Arbeitstage pro Woche") {
-                NumberField(
-                    value: Binding(
-                        get: { Double(store.workDays) },
-                        set: { store.workDays = Int($0.rounded()) }
-                    ),
-                    unit: "Tage", range: 1...7, step: 1
-                )
+                NumberField(value: store.number(\.workDays), unit: "Tage", range: 1...7, step: 1)
             }
             LabeledContent("Wochenarbeitszeit") {
                 NumberField(value: $store.weeklyHours, unit: "h", range: 0...80, step: 0.5, fraction: 0...2)
@@ -719,7 +748,7 @@ private struct WorkTimeTab: View {
                     Text("Beispiel: Vorwoche").font(.caption).foregroundStyle(.secondary)
                     WeekChart(
                         days: days.map { ($0, history.segments(week[$0] ?? [:])) },
-                        today: history.today, target: { store.targetsByWeekday[isoCalendar.component(.weekday, from: $0)] ?? 0 },
+                        today: history.today, target: history.target,
                         onSelect: { _ in }
                     )
                     .frame(width: MenuHeader.width)
@@ -743,7 +772,7 @@ private struct NotificationsTab: View {
             Section {
                 LabeledContent {
                     HStack(spacing: 8) {
-                        NumberField(value: minutes(\.runningReminderMinutes), unit: "Min", range: 0...480, step: 5)
+                        NumberField(value: store.number(\.runningReminderMinutes), unit: "Min", range: 0...480, step: 5)
                         PreviewButton { store.preview?(.running) }
                     }
                 } label: {
@@ -753,7 +782,7 @@ private struct NotificationsTab: View {
                 }
                 LabeledContent {
                     HStack(spacing: 8) {
-                        NumberField(value: minutes(\.idleReminderMinutes), unit: "Min", range: 0...480, step: 5)
+                        NumberField(value: store.number(\.idleReminderMinutes), unit: "Min", range: 0...480, step: 5)
                         PreviewButton { store.preview?(.idle) }
                     }
                 } label: {
@@ -797,15 +826,16 @@ private struct NotificationsTab: View {
                 ForEach(store.warnings.indices, id: \.self) { i in
                     HStack {
                         Text("Bei")
+                        // Index prüfen: Nach dem Entfernen fragt SwiftUI die alte Zeile evtl. noch einmal ab
                         TimeOfDayPicker(seconds: Binding(
-                            get: { store.warnings[i] },
-                            set: { store.warnings[i] = $0 }
+                            get: { store.warnings.indices.contains(i) ? store.warnings[i] : 0 },
+                            set: { if store.warnings.indices.contains(i) { store.warnings[i] = $0 } }
                         ))
                         Text("Std erfasst").foregroundStyle(.secondary)
                         Spacer()
-                        PreviewButton { store.preview?(.warning(store.warnings[i])) }
+                        PreviewButton { if store.warnings.indices.contains(i) { store.preview?(.warning(store.warnings[i])) } }
                         Button {
-                            store.warnings.remove(at: i)
+                            if store.warnings.indices.contains(i) { store.warnings.remove(at: i) }
                         } label: {
                             Image(systemName: "minus.circle")
                         }
@@ -841,10 +871,6 @@ private struct NotificationsTab: View {
     /// Vorgabe beim Einschalten eines Tages: Fenster des letzten eingeschalteten Tages, sonst 8–18 Uhr
     private static func lastWindow(_ days: [Int: DayWindow]) -> DayWindow {
         weekdays.reversed().compactMap { days[$0.number] }.first ?? DayWindow(start: 8 * 60, end: 18 * 60)
-    }
-
-    private func minutes(_ key: ReferenceWritableKeyPath<SettingsStore, Int>) -> Binding<Double> {
-        Binding(get: { Double(store[keyPath: key]) }, set: { store[keyPath: key] = Int($0.rounded()) })
     }
 
     /// Beginn bzw. Ende eines Tagesfensters als Sekunden für `TimeOfDayPicker`;
@@ -889,7 +915,7 @@ private struct MeetingsTab: View {
     /// Minutenfeld 0–30
     private func minutes(_ title: String, _ value: ReferenceWritableKeyPath<SettingsStore, Int>) -> some View {
         LabeledContent(title) {
-            NumberField(value: Binding(get: { Double(store[keyPath: value]) }, set: { store[keyPath: value] = Int($0.rounded()) }), unit: "Min", range: 0...30, step: 1)
+            NumberField(value: store.number(value), unit: "Min", range: 0...30, step: 1)
         }
     }
 
@@ -1164,18 +1190,18 @@ private struct ClientRow: View {
             Text(name).lineLimit(1)
             Spacer()
 
-            TextField("Kürzel", text: abbreviationBinding, prompt: Text(store.shownAbbreviations[clientId] ?? "auto"))
+            TextField("Kürzel", text: store.abbreviation(\.clientAbbreviations, clientId), prompt: Text(store.shownAbbreviations[clientId] ?? "auto"))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 90)
                 .multilineTextAlignment(.center)
                 .help("Kürzel in der Pill (leer = automatisch)")
             ColorPickerButton(
-                hex: dictBinding(\.clientColors),
+                hex: store.entry(\.clientColors, clientId),
                 sources: [.init(label: "Von Projekten übernehmen", value: nil, color: projectColor)]
             )
             IconPickerButton(
-                name: dictBinding(\.clientIcons), inherited: MDI.fallback, inheritLabel: nil,
+                name: store.entry(\.clientIcons, clientId), inherited: MDI.fallback, inheritLabel: nil,
                 color: Color(nsColor: store.clientColor(clientId) ?? projectColor ?? .secondaryLabelColor)
             )
             ToggleIcon(
@@ -1187,19 +1213,6 @@ private struct ClientRow: View {
         }
     }
 
-    private func dictBinding(_ key: ReferenceWritableKeyPath<SettingsStore, [String: String]>) -> Binding<String?> {
-        Binding(get: { store[keyPath: key][clientId] }, set: { store[keyPath: key][clientId] = $0 })
-    }
-
-    private var abbreviationBinding: Binding<String> {
-        Binding(
-            get: { store.clientAbbreviations[clientId] ?? "" },
-            set: { value in
-                let trimmed = value.trimmingCharacters(in: .whitespaces)
-                store.clientAbbreviations[clientId] = trimmed.isEmpty ? nil : trimmed
-            }
-        )
-    }
 }
 
 /// Eine Projektzeile: Name links; rechts Farbe, Icon und die drei Sticky-Stufen.
@@ -1216,7 +1229,7 @@ private struct ProjectRow: View {
 
             if superSticky {
                 TextField(
-                    "Pill-Text", text: abbreviationBinding,
+                    "Pill-Text", text: store.abbreviation(\.projectAbbreviations, project.id),
                     prompt: Text(store.shownAbbreviations[project.id] ?? "auto")
                 )
                 .labelsHidden()
@@ -1226,7 +1239,7 @@ private struct ProjectRow: View {
                 .help("Text im Chip der Pill (leer = automatisch)")
             }
             ColorPickerButton(
-                hex: dictBinding(\.projectColors),
+                hex: store.entry(\.projectColors, project.id),
                 sources: [
                     .init(label: "Solidtime-Farbe", value: nil, color: NSColor(hex: project.color)),
                     .init(
@@ -1238,7 +1251,7 @@ private struct ProjectRow: View {
                 note: "Palette und RGB ändern die Projektfarbe in Solidtime."
             )
             IconPickerButton(
-                name: dictBinding(\.projectIcons), inherited: store.clientIcon(project.clientId ?? ""),
+                name: store.entry(\.projectIcons, project.id), inherited: store.clientIcon(project.clientId ?? ""),
                 inheritLabel: "Vom Kunden übernehmen",
                 color: Color(nsColor: store.projectColor(project) ?? .secondaryLabelColor)
             )
@@ -1260,19 +1273,6 @@ private struct ProjectRow: View {
         }
     }
 
-    private func dictBinding(_ key: ReferenceWritableKeyPath<SettingsStore, [String: String]>) -> Binding<String?> {
-        Binding(get: { store[keyPath: key][project.id] }, set: { store[keyPath: key][project.id] = $0 })
-    }
-
-    private var abbreviationBinding: Binding<String> {
-        Binding(
-            get: { store.projectAbbreviations[project.id] ?? "" },
-            set: { value in
-                let trimmed = value.trimmingCharacters(in: .whitespaces)
-                store.projectAbbreviations[project.id] = trimmed.isEmpty ? nil : trimmed
-            }
-        )
-    }
 }
 
 /// MDI-Symbol als Schalter: aktiv in Akzentfarbe, sonst blass.

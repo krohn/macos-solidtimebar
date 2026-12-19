@@ -19,6 +19,9 @@ struct OfflineCache: Codable, Sendable {
     var fetchedAt: Date?
     var pending: [PendingAction] = []
 
+    /// ID-Präfix offline angelegter Einträge (noch nicht bei Solidtime)
+    static let localPrefix = "local-"
+
     private static var fileURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("SolidtimeBar", isDirectory: true)
@@ -55,7 +58,7 @@ struct OfflineCache: Codable, Sendable {
         if running != nil { stopRunning(at: now) }
         guard running?.projectId != projectId else { return }
         entries.append(TimeEntry(
-            id: "local-" + UUID().uuidString, start: formatISODate(now), end: nil, duration: nil,
+            id: Self.localPrefix + UUID().uuidString, start: formatISODate(now), end: nil, duration: nil,
             description: name, projectId: projectId, taskId: nil, memberId: nil, billable: nil, tags: nil
         ))
         pending.append(.start(projectId: projectId, at: now))
@@ -76,7 +79,18 @@ struct OfflineCache: Codable, Sendable {
 }
 
 /// Netzwerkfehler (Server nicht erreichbar, kein Netz, Zeitüberschreitung) – im
-/// Gegensatz zu HTTP-Fehlern wie 401, die auch online auftreten.
+/// Gegensatz zu HTTP-Fehlern wie 401 oder einem ungültigen Zertifikat, die sichtbar
+/// gemeldet werden statt still Aktionen einzureihen.
 func isOfflineError(_ error: Error) -> Bool {
-    error is URLError
+    guard let error = error as? URLError else { return false }
+    let network: Set<URLError.Code> = [
+        .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost,
+        .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed, .callIsActive,
+    ]
+    return network.contains(error.code)
+}
+
+extension TimeEntry {
+    /// offline angelegt, noch nicht an Solidtime übertragen
+    var isLocal: Bool { id.hasPrefix(OfflineCache.localPrefix) }
 }

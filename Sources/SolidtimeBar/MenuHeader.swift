@@ -495,7 +495,7 @@ struct DistributionBar: View {
             }
             .frame(height: 8)
 
-            // feste Höhe, damit das Menü beim Hovern nicht springt
+            // feste Höhe, damit das Panel beim Hovern nicht springt
             Group {
                 if let hovered {
                     HStack(spacing: 6) {

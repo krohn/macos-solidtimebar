@@ -2,7 +2,7 @@ import AppKit
 import UserNotifications
 
 /// macOS-Notifications über das UserNotifications-Framework. Ein Klick auf die
-/// Notification öffnet ihren Link, ohne Link das Menubar-Menü (`onClick`).
+/// Notification öffnet ihren Link, ohne Link das Hauptpanel (`onClick`).
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onClick: (() -> Void)?
@@ -50,7 +50,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
-    // Auch anzeigen, wenn die App gerade „aktiv“ ist (Menü offen).
+    // Auch anzeigen, wenn die App gerade „aktiv“ ist (Panel offen).
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
@@ -60,7 +60,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        let link = (response.notification.request.content.userInfo["url"] as? String).flatMap(URL.init(string:))
+        // nur Web-Links öffnen (Release-Seite), keine anderen Schemata
+        let link = (response.notification.request.content.userInfo["url"] as? String)
+            .flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
         let action = response.actionIdentifier
         await MainActor.run {
             if action == Self.stopAction {

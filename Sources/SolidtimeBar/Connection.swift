@@ -24,12 +24,14 @@ struct Connection: Sendable, Equatable {
     }
 
     /// Speichert die Werte; ein Token zu einer früheren URL wird entfernt.
-    func save(replacing old: Connection) {
+    /// Wirft, wenn der Schlüsselbund das Token nicht annimmt (z. B. Zugriff abgelehnt);
+    /// dann bleibt alles beim Alten.
+    func save(replacing old: Connection) throws {
+        if token.isEmpty { Keychain.delete(account: url) } else { try Keychain.write(token, account: url) }
+        if !old.url.isEmpty, old.url != url { Keychain.delete(account: old.url) }
         let d = UserDefaults.standard
         d.set(url, forKey: Self.urlKey)
         d.set(orgId, forKey: Self.orgKey)
-        if !old.url.isEmpty, old.url != url { Keychain.delete(account: old.url) }
-        if token.isEmpty { Keychain.delete(account: url) } else { Keychain.write(token, account: url) }
     }
 
     /// „time.example.com/“ → „https://time.example.com“; leer bleibt leer.
@@ -39,6 +41,13 @@ struct Connection: Sendable, Equatable {
         if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") { s = "https://" + s }
         while s.hasSuffix("/") { s.removeLast() }
         return s
+    }
+
+    /// Unverschlüsseltes `http://` zu einem anderen Rechner: Das Token ginge im Klartext übers Netz.
+    /// Erlaubt bleibt `http://` nur für diesen Mac (localhost, 127.0.0.1, ::1).
+    static func isInsecure(_ url: String) -> Bool {
+        guard let comps = URLComponents(string: url), comps.scheme?.lowercased() == "http" else { return false }
+        return !["localhost", "127.0.0.1", "::1", "[::1]"].contains(comps.host?.lowercased() ?? "")
     }
 }
 
@@ -63,13 +72,17 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func write(_ value: String, account: String) {
+    static func write(_ value: String, account: String) throws {
         let data = Data(value.utf8)
-        let status = SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        var status = SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
             var q = query(account)
             q[kSecValueData as String] = data
-            SecItemAdd(q as CFDictionary, nil)
+            status = SecItemAdd(q as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else {
+            let reason = SecCopyErrorMessageString(status, nil) as String? ?? "Fehler \(status)"
+            throw APIError(message: "Schlüsselbund: \(reason)")
         }
     }
 
@@ -110,9 +123,9 @@ final class ConnectionModel: ObservableObject {
 
     /// offline gemerkte Aktionen (Rückfrage, bevor die Instanz wechselt)
     let pendingCount: () -> Int
-    private let apply: (Connection) -> Void
+    private let apply: (Connection) throws -> Void
 
-    init(saved: Connection, pendingCount: @escaping () -> Int, apply: @escaping (Connection) -> Void) {
+    init(saved: Connection, pendingCount: @escaping () -> Int, apply: @escaping (Connection) throws -> Void) {
         self.saved = saved
         url = saved.url
         token = saved.token
@@ -146,6 +159,10 @@ final class ConnectionModel: ObservableObject {
             state = .failed("URL und Token eintragen")
             return
         }
+        guard !Connection.isInsecure(candidate.url) else {
+            state = .failed("Unverschlüsselt (http://) nur für localhost – bitte https:// verwenden")
+            return
+        }
         state = .testing
         do {
             let info = try await SolidtimeAPI(connection: candidate).testConnection()
@@ -161,7 +178,11 @@ final class ConnectionModel: ObservableObject {
 
     func save() {
         let new = draft
-        apply(new)
-        saved = new
+        do {
+            try apply(new)
+            saved = new
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
     }
 }

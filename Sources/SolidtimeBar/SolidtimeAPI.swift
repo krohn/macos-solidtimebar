@@ -75,7 +75,7 @@ private struct Page<T: Decodable>: Decodable {
     let meta: Meta?
 }
 
-/// Projekt samt Kundenname (für Gruppierung im Menü).
+/// Projekt samt Kundenname (für Gruppierung im Panel).
 struct ProjectWithClient: Codable, Sendable {
     let project: Project
     let clientName: String
@@ -185,7 +185,7 @@ actor SolidtimeAPI {
         if !orgId.isEmpty, let memberId { return (orgId, memberId) }
         let data = try await request("GET", "/api/v1/users/me/memberships")
         let memberships = try decoder.decode(Page<Membership>.self, from: data).data
-        // passende Membership zur (evtl. per Env gesetzten) org_id wählen, sonst erste
+        // passende Membership zur gewählten org_id (Tab „Solidtime“), sonst erste
         guard let m = memberships.first(where: { !orgId.isEmpty && $0.orgId == orgId }) ?? memberships.first,
               let org = m.orgId
         else { throw APIError(message: "Keine Organisation gefunden") }

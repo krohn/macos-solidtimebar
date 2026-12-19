@@ -5,6 +5,7 @@ let package = Package(
     name: "SolidtimeBar",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "SolidtimeBar")
+        .executableTarget(name: "SolidtimeBar"),
+        .testTarget(name: "SolidtimeBarTests", dependencies: ["SolidtimeBar"]),
     ]
 )

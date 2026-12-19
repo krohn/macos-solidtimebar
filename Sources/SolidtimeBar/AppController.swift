@@ -47,7 +47,7 @@ final class AppController: NSObject, NSPopoverDelegate {
         connection: ConnectionModel(
             saved: connection,
             pendingCount: { [weak self] in self?.pendingCount ?? 0 },
-            apply: { [weak self] in self?.applyConnection($0) }
+            apply: { [weak self] in try self?.applyConnection($0) }
         ),
         meetings: meetings,
         history: history
@@ -158,12 +158,9 @@ final class AppController: NSObject, NSPopoverDelegate {
     /// Fragt zu Beginn, vor und nach dem Ende von Kalender-Terminen nach, ob der Timer wechseln soll.
     private func checkMeetings() {
         let now = Date()
-        let moments: [(MeetingWatcher.Moment, Bool, Int)] = [
-            (.start, settings.meetingReminders, settings.meetingLeadMinutes),
-            (.beforeEnd, settings.meetingBeforeEndReminders, settings.meetingBeforeEndMinutes),
-            (.afterEnd, settings.meetingAfterEndReminders, settings.meetingAfterEndMinutes),
-        ]
-        for (moment, enabled, minutes) in moments where enabled {
+        for moment in MeetingWatcher.Moment.allCases {
+            let (enabled, minutes) = settings.meetingReminder(moment)
+            guard enabled else { continue }
             let due = meetings.due(
                 now: now, moment: moment, offset: TimeInterval(minutes * 60),
                 excluded: settings.meetingExcludedCalendars
@@ -196,6 +193,12 @@ final class AppController: NSObject, NSPopoverDelegate {
             title: "Meeting: \(meeting.title)", subtitle: subtitle, body: body,
             ping: true, category: running == nil ? nil : Notifier.stopCategory
         )
+    }
+
+    /// Projekt zur ID; mit `archived` auch archivierte (Historie, Nachsenden).
+    private func project(_ id: String?, archived: Bool = false) -> ProjectWithClient? {
+        guard let id else { return nil }
+        return projects?.first { $0.project.id == id } ?? (archived ? archivedProjects.first { $0.project.id == id } : nil)
     }
 
     private func triggerRefresh(reloadProjects: Bool = false) {
@@ -251,7 +254,7 @@ final class AppController: NSObject, NSPopoverDelegate {
         do {
             let entries = try await api.fetchWeekEntries(containing: Date())
             // nicht übertragene lokale Einträge sichtbar lassen, bis sie nachgesendet sind
-            let local = cache.pending.isEmpty ? [] : cache.entries.filter { $0.id.hasPrefix("local-") }
+            let local = cache.pending.isEmpty ? [] : cache.entries.filter(\.isLocal)
             cache.entries = entries + local
             cache.fetchedAt = Date()
             cache.save()
@@ -290,7 +293,7 @@ final class AppController: NSObject, NSPopoverDelegate {
                 switch action {
                 case .start(let projectId, let at):
                     // unbekanntes (inzwischen gelöschtes) Projekt: Aktion verwerfen
-                    if let project = ((projects ?? []) + archivedProjects).first(where: { $0.project.id == projectId }) {
+                    if let project = project(projectId, archived: true) {
                         try await api.startEntry(project.project, at: at)
                     }
                 case .stop(let at):
@@ -326,14 +329,14 @@ final class AppController: NSObject, NSPopoverDelegate {
         NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         cache.pending = []
-        cache.entries.removeAll { $0.id.hasPrefix("local-") }
+        cache.entries.removeAll(where: \.isLocal)
         cache.save()
         triggerRefresh()
     }
 
     /// Neue Zugangsdaten übernehmen; bei anderer Instanz/Organisation Zwischenspeicher leeren.
-    func applyConnection(_ new: Connection) {
-        new.save(replacing: connection)
+    func applyConnection(_ new: Connection) throws {
+        try new.save(replacing: connection)
         let changed = new.cacheKey != connection.cacheKey
         connection = new
         api = SolidtimeAPI(connection: new)
@@ -389,16 +392,15 @@ final class AppController: NSObject, NSPopoverDelegate {
         guard let today else { return }
         let clients = settings.clients
         let favorites = settings.favoriteClients.compactMap { id in clients.first(where: { $0.id == id }) }
-        // übrige Firmen mit Zeit heute oder laufendem Timer, in Menü-Reihenfolge
+        // übrige Firmen mit Zeit heute oder laufendem Timer, in Panel-Reihenfolge
         let booked = clients.filter { c in
             let summary = clientSummary(c.id)
             return !settings.favoriteClients.contains(c.id) && (summary.seconds > 0 || summary.running != nil)
         }
         let chipClients = favorites + booked
         // laufender Timer, dessen Projekt keiner Firma zugeordnet ist (ohne Projekt/unbekannt)
-        let runningKnown = today.running.map { r in projects?.contains(where: { $0.project.id == r.projectId }) ?? false }
-        let extra = runningKnown == false ? today.running : nil
-        let stickies = settings.superSticky.compactMap { id in projects?.first(where: { $0.project.id == id })?.project }
+        let extra = today.running.flatMap { project($0.projectId) == nil ? $0 : nil }
+        let stickies = settings.superSticky.compactMap { project($0)?.project }
         // Kurznamen: Kunden zuerst, damit ihre Kürzel nicht von den übrigen Chips abhängen
         var short = shortNames(
             chipClients.map(\.name) + stickies.map(\.name) + (extra.map { [projectName(for: $0)] } ?? []),
@@ -449,7 +451,7 @@ final class AppController: NSObject, NSPopoverDelegate {
         setBadge(formatDuration(today.total), color: WorkStatus(totalSeconds: today.total).color, chips: chips)
     }
 
-    /// Projekte einer Firma ("" = ohne Kunde) in Menü-Reihenfolge.
+    /// Projekte einer Firma ("" = ohne Kunde) in Panel-Reihenfolge.
     private func clientProjects(_ clientId: String) -> [Project] {
         projects?.map(\.project).filter { ($0.clientId ?? "") == clientId } ?? []
     }
@@ -526,14 +528,11 @@ final class AppController: NSObject, NSPopoverDelegate {
     }
 
     private func projectColor(for projectId: String?) -> NSColor? {
-        projects?.first(where: { $0.project.id == projectId }).flatMap { settings.projectColor($0.project) }
+        project(projectId).flatMap { settings.projectColor($0.project) }
     }
 
     private func projectName(for entry: TimeEntry) -> String {
-        if let pid = entry.projectId, let p = projects?.first(where: { $0.project.id == pid }) {
-            return p.project.name
-        }
-        return entry.description ?? ""
+        project(entry.projectId)?.project.name ?? entry.description ?? ""
     }
 
     // MARK: - Erinnerungen
@@ -580,8 +579,8 @@ final class AppController: NSObject, NSPopoverDelegate {
     }
 
     /// Warnt einmalig, sobald die heutige Zeit eine Schwelle aus den Einstellungen
-    /// erreicht und ein Timer läuft (unabhängig vom Zeitfenster der Nachfragen). Ohne laufenden Timer bleibt die Schwelle offen
-    /// (Warnung beim nächsten Start). Fällt die Zeit wieder darunter
+    /// erreicht und ein Timer läuft (unabhängig vom Zeitfenster der Nachfragen). Ohne
+    /// laufenden Timer bleibt die Schwelle offen (Warnung beim nächsten Start). Fällt die Zeit wieder darunter
     /// (Tageswechsel), wird die Schwelle freigegeben.
     private func maybeWarn(total: Int, running: Bool) -> Bool {
         feierabendFired = feierabendFired.filter { $0 <= total }
@@ -640,16 +639,16 @@ final class AppController: NSObject, NSPopoverDelegate {
         case .warning(let seconds):
             notifyWarning(seconds)
         case .meeting(let moment):
+            // einstündiges Beispiel-Meeting, dessen Nachfrage genau jetzt fällig ist
+            let offset = TimeInterval(settings.meetingReminder(moment).minutes * 60)
             let hour: TimeInterval = 3600
-            let (start, end): (Date, Date) = switch moment {
-            case .start:
-                (now.addingTimeInterval(TimeInterval(settings.meetingLeadMinutes * 60)), now.addingTimeInterval(TimeInterval(settings.meetingLeadMinutes * 60) + hour))
-            case .beforeEnd:
-                (now.addingTimeInterval(TimeInterval(settings.meetingBeforeEndMinutes * 60) - hour), now.addingTimeInterval(TimeInterval(settings.meetingBeforeEndMinutes * 60)))
-            case .afterEnd:
-                (now.addingTimeInterval(-TimeInterval(settings.meetingAfterEndMinutes * 60) - hour), now.addingTimeInterval(-TimeInterval(settings.meetingAfterEndMinutes * 60)))
+            let start = switch moment {
+            case .start: now + offset
+            case .beforeEnd: now + offset - hour
+            case .afterEnd: now - offset - hour
             }
-            notifyMeeting(MeetingWatcher.Meeting(key: "vorschau", title: "Beispiel-Meeting", start: start, end: end), moment: moment, now: now)
+            let meeting = MeetingWatcher.Meeting(key: "vorschau", title: "Beispiel-Meeting", start: start, end: start + hour)
+            notifyMeeting(meeting, moment: moment, now: now)
         case .update:
             notifyUpdate(version: AppVersion.short ?? "1.0.0", url: nil)
         }
@@ -727,14 +726,9 @@ final class AppController: NSObject, NSPopoverDelegate {
         )
     }
 
-    /// Kunden aktiver Projekte (Menü-Reihenfolge), dahinter Kunden mit nur archivierten Projekten.
+    /// Kunden aktiver Projekte (Panel-Reihenfolge), dahinter Kunden mit nur archivierten Projekten.
     private var allClients: [(id: String, name: String)] {
-        var result = settings.clients
-        var seen = Set(result.map(\.id))
-        for p in archivedProjects where seen.insert(p.project.clientId ?? "").inserted {
-            result.append((p.project.clientId ?? "", p.clientName.isEmpty ? "Ohne Kunde" : p.clientName))
-        }
-        return result
+        SettingsStore.clients(of: (projects ?? []) + archivedProjects)
     }
 
     /// Öffnet ein Panel unter der Pill, bei einer Firma unter ihrem Chip.
@@ -789,7 +783,7 @@ final class AppController: NSObject, NSPopoverDelegate {
     private func projectSegments(_ byProject: [String: Int]) -> [DistributionBar.Segment] {
         byProject.filter { $0.value > 0 }.map { id, secs in
             // Historie kann Zeiten in inzwischen archivierten Projekten enthalten
-            let project = ((projects ?? []) + archivedProjects).first(where: { $0.project.id == id })?.project
+            let project = project(id, archived: true)?.project
             return DistributionBar.Segment(
                 id: id,
                 name: id.isEmpty ? "Ohne Projekt" : project?.name ?? "Unbekanntes Projekt",
@@ -809,10 +803,9 @@ final class AppController: NSObject, NSPopoverDelegate {
     }
 
     private func clientSegments(_ byProject: [String: Int]) -> [DistributionBar.Segment] {
-        let all = (projects ?? []) + archivedProjects
         var groups: [String: (name: String, color: NSColor?, seconds: Int)] = [:]
         for (id, secs) in byProject where secs > 0 {
-            let entry = all.first { $0.project.id == id }
+            let entry = project(id, archived: true)
             // Zeit ohne Projekt bzw. in unbekanntem Projekt: eigener Abschnitt
             let key = entry.map { "client:" + ($0.project.clientId ?? "") } ?? "none"
             let name = entry.map { $0.clientName.isEmpty ? "Ohne Kunde" : $0.clientName }
@@ -827,7 +820,7 @@ final class AppController: NSObject, NSPopoverDelegate {
     }
 
     private func projectSymbol(for projectId: String?) -> String? {
-        projects?.first(where: { $0.project.id == projectId }).map { settings.projectIcon($0.project) }
+        project(projectId).map { settings.projectIcon($0.project) }
     }
 
     // MARK: - Aktionen
@@ -873,47 +866,38 @@ final class AppController: NSObject, NSPopoverDelegate {
     }
 
     /// Startet den Timer im Projekt; läuft er dort schon, wird er gestoppt.
-    /// Offline (oder solange noch Aktionen warten) lokal mit späterem Nachsenden.
     private func switchTimer(to projectId: String) {
-        guard let project = projects?.first(where: { $0.project.id == projectId })?.project else { return }
-        let offline = { [weak self] in
-            guard let self else { return }
-            cache.switchTo(projectId: project.id, name: project.name, at: Date())
-            cache.save()
-            showEntries(notify: false)
-            updatePanel()
-        }
-        guard offlineSince == nil, cache.pending.isEmpty else { return offline() }
-        Task {
-            do {
-                try await api.switchTo(project)
-            } catch where isOfflineError(error) {
-                markOffline()
-                return offline()
-            } catch {
-                notifier.notify(title: "Solidtime", body: "Aktion fehlgeschlagen: \(error.localizedDescription)")
-            }
-            // der Refresh zeigt danach den echten Zustand an
-            await refresh()
-        }
+        guard let project = project(projectId)?.project else { return }
+        performTimerAction(
+            online: { [api] in try await api.switchTo(project) },
+            offline: { $0.switchTo(projectId: project.id, name: project.name, at: Date()) }
+        )
     }
 
-    /// Stoppt den laufenden Timer; offline lokal mit späterem Nachsenden.
+    /// Stoppt den laufenden Timer.
     private func stopTimer() {
-        let offline = { [weak self] in
+        performTimerAction(online: { [api] in try await api.stopRunning() }, offline: { $0.stopRunning(at: Date()) })
+    }
+
+    /// Timer-Aktion an Solidtime; offline (oder solange noch Aktionen warten) lokal
+    /// im Zwischenspeicher mit späterem Nachsenden. Danach zeigt der Refresh den echten Stand.
+    private func performTimerAction(
+        online: @escaping @Sendable () async throws -> Void, offline: @escaping (inout OfflineCache) -> Void
+    ) {
+        let local = { [weak self] in
             guard let self else { return }
-            cache.stopRunning(at: Date())
+            offline(&cache)
             cache.save()
             showEntries(notify: false)
             updatePanel()
         }
-        guard offlineSince == nil, cache.pending.isEmpty else { return offline() }
+        guard offlineSince == nil, cache.pending.isEmpty else { return local() }
         Task {
             do {
-                try await api.stopRunning()
+                try await online()
             } catch where isOfflineError(error) {
                 markOffline()
-                return offline()
+                return local()
             } catch {
                 notifier.notify(title: "Solidtime", body: "Aktion fehlgeschlagen: \(error.localizedDescription)")
             }
